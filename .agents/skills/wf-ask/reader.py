@@ -61,7 +61,8 @@ def conversation(transcript_path, prompt):
             event = json.loads(line)
         except ValueError:
             continue
-        message = event.get("message") if isinstance(event, dict) else None
+        # 대화 항목만 본다: 같은 기록에 API 요청 사본(type api-request-blob 등)도 role user 로 남아 말을 두 번 세게 된다
+        message = event.get("message") if isinstance(event, dict) and event.get("type") in ("user", "assistant") else None
         if not isinstance(message, dict) or event.get("isMeta") or message.get("role") not in ("user", "assistant"):
             continue
         content = message.get("content")
@@ -218,7 +219,14 @@ def checked(table, root, turns, previous):
             item["state"] = "미정"
             item.pop("decided_by", None)
             dropped.append(f"{item.get('id')}: {kind}로 정했다는 근거 줄이 대조를 통과하지 못해 미정으로 내렸다")
-    has_table = any((table.get("axes") or {}).get(axis) for axis in ("states", "commands"))
+    axes = table.get("axes") or {}
+    has_table = any(axes.get(axis) for axis in ("states", "commands"))
+    if has_table:  # 표에 없는 칸을 가리킨 상황 하나 때문에 표 전체(사실 포함)를 버리지 않는다: 그 상황만 뺀다
+        names = [{e.get("name") for e in axes.get(axis) or [] if isinstance(e, dict)} for axis in ("states", "commands")]
+        stray = [i for i in table["situations"] if not (isinstance(i.get("cell"), list) and len(i["cell"]) == 2
+                                                       and i["cell"][0] in names[0] and i["cell"][1] in names[1])]
+        dropped += [f"{i.get('id')}: 표에 없는 칸 {i.get('cell')} 을 가리켜 뺐다" for i in stray]
+        table["situations"] = [i for i in table["situations"] if i not in stray]
     result = situations.classify(table if has_table else table.get("situations") or [], turns, [root])
     dropped += [f"{d['id']}: {d['reason']}" for d in result["demoted"]]
     by_id = {i["id"]: i for i in result["settled"] + result["open"]}

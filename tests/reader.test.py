@@ -124,6 +124,13 @@ class ReaderTest(unittest.TestCase):
         _, result, _ = reader.checked(table(situations=[bad]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
+    def test_situation_outside_the_axes_is_dropped_without_losing_the_rest(self):
+        stray = table()["situations"][0] | {"id": "Q2", "cell": ["없는 상태", "저장"]}
+        kept, result, dropped = reader.checked(table(situations=table()["situations"] + [stray]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in kept["situations"]], ["Q1"])
+        self.assertEqual(len(kept["facts"]), 2)
+        self.assertTrue(any("Q2: 표에 없는 칸" in d for d in dropped))
+
     def test_next_table_may_not_drop_rows_of_the_previous_one(self):
         with self.assertRaises(reader.ReaderFailed):
             reader.checked(table(situations=[]), self.root, [TURN, "진행"], table())
@@ -153,6 +160,7 @@ class ReaderTest(unittest.TestCase):
         transcript = self.tmp / "t.jsonl"
         transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [
             {"type": "user", "message": {"role": "user", "content": TURN}},
+            {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": TURN}]}},
             {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}},
             {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "확인했습니다."}]}}]) + "\n")
         self.hook(prompt="진행", transcript=str(transcript))
