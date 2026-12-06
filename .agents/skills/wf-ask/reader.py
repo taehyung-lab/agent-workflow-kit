@@ -1,0 +1,334 @@
+"""요구 독자: 사용자 말이 들어올 때마다, 주 담당자가 답을 쓰기 전에 읽기 전용 독자(reader.md)를 돌리고
+근거 줄이 실제 파일과 글자 그대로 맞는 사실·상황만 주 담당자 입력에 넣는다.
+
+왜 지침이 아니라 실행 구조가 돌리는가: 독자를 부를지 주 담당자가 고르게 두면, 설명 요청으로 분류한 말이나
+급한 첫 답에서 독자를 건너뛰고 가리킨 기준 판을 열지 않은 채 물었다. 같은 장면에 조사된 사실(파일:줄)만 먼저
+넣어 주자 필요한 질문이 늘고 자료로 알 수 있는 질문이 줄었다. 그래서 조사는 매 말 앞에서 늘 돌고,
+근거 대조는 모델이 아니라 이 코드가 한다.
+
+  python3 .agents/skills/wf-ask/reader.py hook
+      Claude Code UserPromptSubmit 훅(키트 설치기가 .claude/settings.json 에 건다). 표준 입력은 훅 JSON.
+  python3 .agents/skills/wf-ask/reader.py check <독자 표.json> --turn <사용자 말 파일> [--turn ...]
+      훅이 없는 도구: 직접 띄운 독자의 표를 같은 대조에 넣고, 주 담당자가 쓸 글을 낸다(--turn 순서가 말 번호).
+
+hook 의 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
+→ claude -p 읽기 전용(차례·시간 상한) → 출력의 마지막 JSON → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
+→ 주 담당자 입력(additionalContext). 어느 단계가 실패해도 세션을 막지 않고 실패 사실을 넣는다(늘 종료 0).
+실행마다 독자 원문·시간·토큰을 work/ask/reader-runs/ 에 남긴다.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True  # 훅은 제품 저장소 안에서 돈다: 키트 폴더에 __pycache__ 를 남기면 사용자 변경처럼 보인다
+import situations  # noqa: E402  인용 대조·이전 표 보존·질문 목록은 주 담당자의 표와 같은 규칙을 쓴다
+
+# 비용 상한: 말 한 번마다 독자 세션이 하나 더 돈다. 차례(모델이 도구를 부르는 횟수의 묶음)와 시간을 묶어 둔다.
+# 설치기가 거는 훅 제한 시간(installer 의 READER_HOOK_SECONDS)은 READ_SECONDS 보다 길어야 실패 사실을 넣을 수 있다.
+READ_TURNS = 24
+READ_SECONDS = 300
+READER_MODEL = "sonnet"  # 읽기만 하는 일이라 주 담당자보다 싼 모델로 충분하고, 말마다 돌므로 비용을 고정해 둔다
+GUARD = "AGENT_WORKFLOW_KIT_READER"  # 독자 세션도 같은 프로젝트 설정을 읽으므로, 그 안에서 이 훅이 다시 돌지 않게 한다
+READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git show:*)", "Bash(git grep:*)", "Bash(git log:*)", "Bash(git diff:*)",
+              "Bash(git ls-tree:*)", "Bash(git tag:*)", "Bash(git branch:*)", "Bash(git rev-parse:*)"]
+WRITE_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"]
+WORKTREE = "worktree"  # 근거 줄의 rev 가 이 값이면 커밋이 아니라 지금 작업 트리의 파일이다
+SENT_CHARS = 2000  # 보낸 글은 출처가 아니라 무엇을 물었는지 알리는 맥락이라 앞부분만 넘긴다
+REVISIONS_SHOWN = 60
+
+
+class ReaderFailed(Exception):
+    """독자를 돌리지 못했거나 쓸 수 있는 결과가 없다. 사유는 주 담당자 입력에 그대로 들어간다."""
+
+
+def conversation(transcript_path, prompt):
+    """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
+    도구 결과·훅이 넣은 글처럼 사용자가 쓰지 않은 user 항목은 뺀다."""
+    turns, sent = [], []
+    try:
+        lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines() if transcript_path else []
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        message = event.get("message") if isinstance(event, dict) else None
+        if not isinstance(message, dict) or event.get("isMeta") or message.get("role") not in ("user", "assistant"):
+            continue
+        content = message.get("content")
+        parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text"]
+        text = "\n".join(p for p in parts if p and not p.lstrip().startswith("<")).strip()
+        if not text:
+            continue
+        if message["role"] == "user":
+            turns.append(text)
+            sent.append("")
+        elif sent:
+            sent[-1] = (sent[-1] + "\n" + text).strip()
+    if not turns or turns[-1] != prompt.strip():
+        turns.append(prompt.strip())
+        sent.append("")
+    return turns, sent
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def revisions(root):
+    """사용자가 '예전 판'·'그 가지'처럼 가리킨 기준을 독자가 실제 이름으로 옮길 수 있게 판 이름을 넘긴다."""
+    head = git(root, "log", "-1", "--format=%h %s").stdout.strip()
+    tags = git(root, "tag", "--sort=-creatordate").stdout.split()[:REVISIONS_SHOWN]
+    branches = git(root, "branch", "-a", "--format=%(refname:short)").stdout.split()[:REVISIONS_SHOWN]
+    return f"지금 판(HEAD): {head or '없음'}\n태그(최근 순): {' '.join(tags) or '없음'}\n가지: {' '.join(branches) or '없음'}"
+
+
+def previous_table(root, turns):
+    """같은 대화의 앞선 독자 표. 저장된 사용자 말이 이번 대화의 앞부분과 같을 때만 같은 대화로 본다."""
+    path = root / "work/ask/reader.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    before = saved.get("turns") if isinstance(saved, dict) else None
+    if isinstance(before, list) and before and before == turns[: len(before)] and len(before) < len(turns):
+        return saved.get("table")
+    return None
+
+
+def reader_task(turns, sent, revision_text, previous):
+    brief = (HERE / "reader.md").read_text(encoding="utf-8").replace("{READ_TURNS}", str(READ_TURNS))
+    talk = []
+    for n, (said, reply) in enumerate(zip(turns, sent), 1):
+        talk.append(f"### 사용자 말 {n}\n{said}")
+        if reply:
+            talk.append(f"### 보낸 글(말 {n} 뒤, 출처 아님)\n{reply[:SENT_CHARS]}")
+    prior = json.dumps(previous, ensure_ascii=False) if previous else "없음(이 대화의 첫 조사)"
+    return f"{brief}\n\n## 판 목록\n{revision_text}\n\n## 이전 표\n{prior}\n\n## 대화\n" + "\n\n".join(talk) + "\n"
+
+
+def run_reader(task, root, timeout=READ_SECONDS):
+    """독자를 읽기 전용 claude -p 로 돌리고 (응답 글, 실행 정보)를 낸다. 사용자 전역 설정(다른 훅·명령 바꾸기)은
+    읽지 않아 허용한 읽기 명령이 그대로 돈다."""
+    cmd = ["claude", "-p", "--output-format", "json", "--model", READER_MODEL, "--max-turns", str(READ_TURNS),
+           "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+           "--permission-mode", "dontAsk", "--allowedTools", *READ_TOOLS, "--disallowedTools", *WRITE_TOOLS]
+    try:
+        done = subprocess.run(cmd, cwd=root, input=task, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, GUARD: "1"})
+    except FileNotFoundError:
+        raise ReaderFailed("claude 명령을 찾지 못했다")
+    except subprocess.TimeoutExpired:
+        raise ReaderFailed(f"{timeout}초 안에 끝나지 않아 멈췄다")
+    try:
+        out = json.loads(done.stdout)
+    except ValueError:
+        raise ReaderFailed(f"독자 출력이 JSON 이 아니다(종료 {done.returncode}): {(done.stderr or done.stdout)[-300:]}")
+    usage = out.get("usage") or {}
+    run = {"turns": out.get("num_turns"), "ms": out.get("duration_ms"), "cost_usd": out.get("total_cost_usd"),
+           "tokens": sum(v for k, v in usage.items() if k.endswith("tokens") and isinstance(v, int))}
+    if out.get("is_error") or out.get("subtype") != "success":
+        raise ReaderFailed(f"독자가 끝내지 못했다({out.get('subtype')}, {run['turns']}차례)")
+    return str(out.get("result") or ""), run
+
+
+def last_json(text):
+    """독자 응답에서 표({"axes", "situations"}) 를 담은 마지막 JSON 객체."""
+    candidates = [m.group(1) for m in re.finditer(r"```json\s*(\{.*?\})\s*```", text, re.S)]
+    start = text.rfind('{"')
+    if start >= 0:
+        candidates.append(text[start:])
+    for raw in reversed(candidates):
+        try:
+            found = json.JSONDecoder().raw_decode(raw)[0]
+        except ValueError:
+            continue
+        if isinstance(found, dict) and "situations" in found:
+            return found
+    return None
+
+
+def line_problem(root, ev):
+    """근거 줄 하나를 그 판의 그 파일에서 글자로 대조한다(공백 차이만 무시). 맞으면 None, 아니면 사유."""
+    if not isinstance(ev, dict):
+        return "근거 줄 형식이 아니다"
+    rev, rel, text, line = str(ev.get("rev") or WORKTREE), str(ev.get("file") or ""), str(ev.get("text") or ""), ev.get("line")
+    if not rel or not isinstance(line, int) or line < 1 or len(situations._plain(text)) < situations.MIN_QUOTE:
+        return f"{rel or '(파일 없음)'}: 파일·줄 번호·글자 가운데 빠진 것이 있다"
+    if rev == WORKTREE:
+        path = (root / rel).resolve()
+        if root.resolve() not in path.parents or not path.is_file():
+            return f"{rel} 가 작업 트리에 없다"
+        body = path.read_text(encoding="utf-8", errors="replace")
+    else:
+        shown = git(root, "show", f"{rev}:{rel}")
+        if shown.returncode:
+            return f"{rev}:{rel} 를 읽지 못했다"
+        body = shown.stdout
+    span = body.splitlines()[line - 1: line + text.count("\n")]
+    if situations._plain(text) not in situations._plain("".join(span)):
+        return f"{cite(ev)} 의 글자가 인용과 다르다"
+    return None
+
+
+def cite(ev):
+    rev = str(ev.get("rev") or WORKTREE)
+    return f"{'' if rev == WORKTREE else rev + ':'}{ev.get('file')}:{ev.get('line')}"
+
+
+def checked(table, root, turns, previous):
+    """독자 표를 코드로 대조한다. 입력은 바꾸지 않는다.
+    - 사실: 근거 줄이 하나 이상이고 모두 맞을 때만 남는다.
+    - 상황: 맞지 않는 근거 줄은 뺀다. 기준·합의로 확정한 줄은 맞는 근거 줄이 없으면 미정으로 내린다.
+      인용(요청·답·기준·합의)은 situations.classify 가 사용자 말·문서와 대조한다.
+    - 이전 표가 있으면 그 줄을 줄이거나 근거 없이 바꾸지 않았는지 situations.reader_kept 로 본다.
+    반환: (대조한 표, classify 결과, 뺀 주장 목록). 이전 표를 줄였으면 ReaderFailed."""
+    table = json.loads(json.dumps(table))
+    for key in ("facts", "situations"):
+        if not isinstance(table.get(key) or [], list) or not all(isinstance(x, dict) for x in table.get(key) or []):
+            raise ReaderFailed(f"독자 표의 {key} 는 객체 배열이어야 한다")
+    dropped, facts = [], []
+    for fact in table.get("facts") or []:
+        problems = [p for p in (line_problem(root, ev) for ev in fact.get("evidence") or []) if p]
+        if fact.get("evidence") and not problems:
+            facts.append(fact)
+        else:
+            dropped.append(f"사실 \"{fact.get('fact')}\": {'; '.join(problems) or '근거 줄이 없다'}")
+    table["facts"] = facts
+    for item in table.get("situations") or []:
+        kept = []
+        for ev in item.get("evidence") or []:
+            problem = line_problem(root, ev)
+            if problem:
+                dropped.append(f"{item.get('id')} 근거: {problem}")
+            else:
+                kept.append(ev)
+        item["evidence"] = kept
+        kind = (item.get("decided_by") or {}).get("kind")
+        if item.get("state") == "확정" and kind in ("기준", "합의") and not kept:
+            item["state"] = "미정"
+            item.pop("decided_by", None)
+            dropped.append(f"{item.get('id')}: {kind}로 정했다는 근거 줄이 대조를 통과하지 못해 미정으로 내렸다")
+    has_table = any((table.get("axes") or {}).get(axis) for axis in ("states", "commands"))
+    result = situations.classify(table if has_table else table.get("situations") or [], turns, [root])
+    dropped += [f"{d['id']}: {d['reason']}" for d in result["demoted"]]
+    by_id = {i["id"]: i for i in result["settled"] + result["open"]}
+    table["situations"] = [by_id[i["id"]] for i in table.get("situations") or [] if i.get("id") in by_id]
+    if previous:
+        shrunk = situations.reader_kept(table, previous, turns, [root])
+        if shrunk:
+            raise ReaderFailed("이전 표를 줄였거나 근거 없이 바꿨다: " + "; ".join(shrunk))
+    return table, result, dropped
+
+
+def brief_for_reply(table, result, dropped, run):
+    """주 담당자가 답을 쓰기 전에 받는 글. 질문은 마지막 목록에서만 나온다."""
+    lines = [f"[요구 조사 결과] 키트 훅이 이 말에 답하기 전에 읽기 전용 독자를 돌렸다({run.get('seconds')}초, {run.get('turns')}차례). "
+             "아래 근거 줄은 코드가 실제 파일과 글자로 대조해 통과했다. 표: work/ask/reader.json",
+             "", "확인된 사실(사용자에게 묻지 않는다. 답에 쓸 때 근거를 함께 적는다):"]
+    lines += [f"- {f.get('fact')} ({', '.join(cite(ev) for ev in f['evidence'])})" for f in table.get("facts") or []] or ["- 없음"]
+    lines += ["", "정해진 상황(근거가 결과를 골랐다):"]
+    for item in result["settled"]:
+        by = item.get("decided_by") or {}
+        where = ", ".join(cite(ev) for ev in item.get("evidence") or [])
+        lines.append(f"- {item.get('expect')} → {item.get('chosen')} ({by.get('kind')} \"{by.get('quote')}\"{'; ' + where if where else ''})")
+    if not result["settled"]:
+        lines.append("- 없음")
+    asks = situations.compose(result, table)
+    lines += ["", "사용자만 정할 것(질문은 이 목록에서만 낸다. 비었으면 묻지 않고 이어 간다):"]
+    lines += [f"{n}. {a}" for n, a in enumerate(asks, 1)] or ["- 없음"]
+    missing = [m for m in table.get("not_found") or [] if isinstance(m, dict)]
+    if missing:
+        lines += ["", "찾지 못한 자료:"] + [f"- {m.get('what')} (찾아본 곳: {m.get('searched')})" for m in missing]
+    if dropped:
+        lines += ["", "대조를 통과하지 못해 뺀 주장(직접 열어 확인하기 전에는 사실로 쓰지 않는다):"] + [f"- {d}" for d in dropped]
+    return "\n".join(lines)
+
+
+def failure_note(reason):
+    return (f"[요구 조사 결과] 이번 말의 조사를 끝내지 못했다: {reason}. 조사 결과 없이 답한다. "
+            "사용자가 가리킨 자료와 지금 코드를 직접 읽어 확인하기 전에는 그 내용을 묻지도, 사실로 말하지도 않는다.")
+
+
+def save(root, name, record):
+    """work/ask 아래에 쓴다(설치기가 /work/ 를 .gitignore 에 둔다: 제품 파일이 아니다). 읽는 쪽이 반쯤 쓴 파일을 보지 않게 바꿔 끼운다."""
+    target = root / "work/ask" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, target)
+
+
+def hook():
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return 0
+    prompt = str(event.get("prompt") or "").strip()
+    if os.environ.get(GUARD) or not prompt:
+        return 0
+    root = HERE.parents[2]  # 설치 위치: <프로젝트>/.agents/skills/wf-ask/reader.py
+    started = time.time()
+    turns, sent = conversation(event.get("transcript_path"), prompt)
+    previous = previous_table(root, turns)
+    run, raw = {"started": started}, ""
+    try:
+        raw, info = run_reader(reader_task(turns, sent, revisions(root), previous), root)
+        run.update(info)
+        table = last_json(raw)
+        if table is None:
+            raise ReaderFailed("독자 응답에 표 JSON 이 없다")
+        table, result, dropped = checked(table, root, turns, previous)
+        run["seconds"] = round(time.time() - started)
+        text = brief_for_reply(table, result, dropped, run)
+        save(root, "reader.json", {"turns": turns, "table": table})
+        run.update(kept_facts=len(table.get("facts") or []), dropped=dropped)
+    except (ReaderFailed, ValueError, OSError) as exc:
+        run["seconds"] = round(time.time() - started)
+        run["error"] = str(exc)
+        text = failure_note(exc)
+    try:
+        save(root, f"reader-runs/{int(started)}-{len(turns)}.json", {"run": run, "turns": turns, "raw": raw})
+    except OSError:
+        pass  # 기록을 남기지 못해도 주 담당자 입력은 넣는다
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
+    return 0
+
+
+def check(args):
+    root = Path.cwd().resolve()
+    turns = [Path(p).read_text(encoding="utf-8").strip() for p in args.turn]
+    try:
+        raw = json.loads(Path(args.table).read_text(encoding="utf-8"))
+        previous = previous_table(root, turns)
+        table, result, dropped = checked(raw, root, turns, previous)
+    except (ReaderFailed, ValueError, OSError) as exc:
+        print(failure_note(exc))
+        return 3
+    save(root, "reader.json", {"turns": turns, "table": table})
+    print(brief_for_reply(table, result, dropped, {"seconds": "-", "turns": "-"}))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("hook")
+    one = sub.add_parser("check")
+    one.add_argument("table")
+    one.add_argument("--turn", action="append", required=True)
+    args = parser.parse_args()
+    return hook() if args.command == "hook" else check(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

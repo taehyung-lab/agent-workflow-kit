@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 키트를 대상 저장소에 처음 설치하거나(--update 없이), 설치된 저장소의 키트 소유 부분만 키트의 현재 커밋으로 교체한다.
 # 키트 소유 부분: AGENTS.md의 표시 영역, CLAUDE.md, 키트 .agents/skills 아래 파일. 그 밖은 프로젝트가 관리한다.
-# 훅: Claude 프로젝트 설정에 세션 시작 정보 훅(정보만, 차단 없음) 하나를 두고, Codex 설정의 키트 훅과 v3.0 이하의 승인 관문 훅 항목은 지운다(kit_hooks). 다른 훅·설정은 그대로 둔다.
+# 훅: Claude 프로젝트 설정에 세션 시작 정보 훅과 사용자 말마다 도는 요구 독자 훅(둘 다 차단 없음)을 두고, Codex 설정의 키트 훅과 v3.0 이하의 승인 관문 훅 항목은 지운다(kit_hooks). 다른 훅·설정은 그대로 둔다.
 # macOS 기본 bash 3.2에서 돌도록 mapfile·빈 배열 확장을 쓰지 않는다.
 set -Eeuo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -43,43 +43,48 @@ trap 'rm -f "$assembled"; printf "%s\n" "Install failed; partial files may remai
 
 # 프로젝트 훅 설정(.claude/settings.json, .codex/hooks.json)에서 키트 항목만 맞춘다. 다른 훅·설정(예: 프로젝트의 포맷터 훅,
 # enabledPlugins, permissions)은 그대로 두고, 바꿀 것이 없는 파일은 쓰지 않는다. 사용자 전역 설정(~/.claude, ~/.codex)은 건드리지 않는다.
-# 키트 항목: ① 세션 시작 정보 훅(명령에 wf-context/context.py, v3.2~): 키트에 그 파일이 있으면 Claude 의 SessionStart 에 하나 두고, 없으면 지운다.
-#            이 훅은 맥락 정보만 낸다(차단·승인 판독 없음, 늘 종료 0). 파일 쓰기·명령 허용은 각 도구의 권한 설정이 맡는다.
-#            Codex(.codex/hooks.json)에는 두지 않고 있던 항목을 지운다(v3.5~): Codex 는 경로·명령마다 훅 신뢰를 따로 묻고, 신뢰 전에는
-#            경고 없이 건너뛰어 새 워크트리·자동 실행에서 정보를 넣지 못하면서 확인창만 늘렸다. 같은 정보는 context.py inspect 로 얻는다.
-#            ② v3.0 이하의 승인 관문 훅(명령에 approval-gate.py): 지운다.
+# 키트 항목(아래 KIT_HOOKS): 키트에 그 스크립트가 있으면 Claude 설정의 그 칸에 하나 두고, 없으면 지운다. 둘 다 세션을 막지 않는다(늘 종료 0).
+#   ① SessionStart → wf-context/context.py hook (v3.2~): 위치·커밋·키트 버전 정보만 넣는다.
+#   ② UserPromptSubmit → wf-ask/reader.py hook (설계안 C~): 사용자 말마다 답보다 먼저 읽기 전용 독자를 돌리고,
+#      근거 줄을 대조한 조사 결과를 넣는다. 독자 시간 상한(reader.py READ_SECONDS)보다 훅 제한 시간을 길게 둔다.
+#   Codex(.codex/hooks.json)에는 두지 않고 있던 항목을 지운다(v3.5~): Codex 는 경로·명령마다 훅 신뢰를 따로 묻고, 신뢰 전에는
+#   경고 없이 건너뛰어 새 워크트리·자동 실행에서 정보를 넣지 못하면서 확인창만 늘렸다. Codex 는 wf-ask 1 의 직접 실행 경로를 쓴다.
+#   v3.0 이하의 승인 관문 훅(명령에 approval-gate.py): 지운다.
 # $1 = check: 쓰기 전에, 고칠 파일이 일반 파일이고 올바른 JSON 객체인지만 확인한다(깨졌으면 멈춘다). $1 = apply: 맞춘다.
+kit_hook_scripts='.agents/skills/wf-context/context.py .agents/skills/wf-ask/reader.py'
 kit_hooks() {
-  local f found='' want=0
-  [ -f .agents/skills/wf-context/context.py ] && want=1
-  [ "$1" = check ] && kit show "$new:.agents/skills/wf-context/context.py" >/dev/null 2>&1 && want=1
+  local f s found='' present=''
+  for s in $kit_hook_scripts; do  # 처음 설치의 check 는 아직 파일을 쓰기 전이라 키트 커밋에서 본다
+    if [ -f "$s" ] || { [ "$1" = check ] && kit show "$new:$s" >/dev/null 2>&1; }; then present="$present $s"; fi
+  done
   for f in .claude/settings.json .codex/hooks.json; do
     if [ -e "$f" ] || [ -L "$f" ]; then
-      if { [ "$want" = 1 ] && [ "$f" = .claude/settings.json ]; } || grep -qE 'approval-gate\.py|wf-context/context\.py' "$f" 2>/dev/null; then found="$found $f"; fi
+      if { [ -n "$present" ] && [ "$f" = .claude/settings.json ]; } || grep -qE 'approval-gate\.py|wf-context/context\.py|wf-ask/reader\.py' "$f" 2>/dev/null; then found="$found $f"; fi
     fi
   done
-  [ "$want" = 1 ] || [ -n "$found" ] || return 0
+  [ -n "$present" ] || [ -n "$found" ] || return 0
   parents_ok .claude/settings.json .codex/hooks.json
   for f in $found; do [ ! -L "$f" ] && [ -f "$f" ] || fail "Could not read hook settings in $f (not a regular file); fix it, then retry"; done
   if ! command -v python3 >/dev/null 2>&1; then
-    [ "$1" = check ] || printf 'Hook settings NOT updated (python3 not found). The context hook is not registered; run python3 .agents/skills/wf-context/context.py inspect when python3 is available.%s\n' "${found:+ Remove entries running approval-gate.py from$found by hand.}"
+    [ "$1" = check ] || printf 'Hook settings NOT updated (python3 not found). Kit hooks are not registered; run python3 .agents/skills/wf-context/context.py inspect when python3 is available.%s\n' "${found:+ Remove entries running approval-gate.py from$found by hand.}"
     return 0
   fi
-  AWK_WANT=$want python3 -I - "$1" <<'PY' || fail "Could not read hook settings in$found; fix the JSON, then retry"
+  KIT_HOOK_PRESENT=$present python3 -I - "$1" <<'PY' || fail "Could not read hook settings in$found; fix the JSON, then retry"
 import json, os, sys
-mode, want_any = sys.argv[1], os.environ.get("AWK_WANT") == "1"
-script = ".agents/skills/wf-context/context.py"
-# 훅 명령: 키트 파일이나 python3·git 이 없어도 아무것도 내지 않고 0 으로 끝난다(정보만 주는 훅이라 세션을 막지 않는다).
-# Claude Code 는 프로젝트 폴더를 CLAUDE_PROJECT_DIR 로 준다.
-tail = f'f="$p/{script}"; [ -f "$f" ] && command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook 2>/dev/null; exit 0'
-want_hook = {
-    ".claude/settings.json": {"type": "command", "command": 'p="$CLAUDE_PROJECT_DIR"; ' + tail, "timeout": 10},
-    ".codex/hooks.json": None,  # 더하지 않는다: 예전 키트 항목을 지우려고만 읽는다
+mode, present = sys.argv[1], os.environ.get("KIT_HOOK_PRESENT", "").split()
+# 훅 명령: 키트 파일이나 python3 가 없으면 아무것도 내지 않고 0 으로 끝난다(세션을 막지 않는다). Claude Code 는 프로젝트 폴더를 CLAUDE_PROJECT_DIR 로 준다.
+def command(script):
+    return f'p="$CLAUDE_PROJECT_DIR"; f="$p/{script}"; [ -f "$f" ] && command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook 2>/dev/null; exit 0'
+KIT_HOOKS = {  # 칸 → (스크립트, 제한 초, 설치 안내)
+    "SessionStart": (".agents/skills/wf-context/context.py", 10, "Context hook (information only, never blocks)"),
+    "UserPromptSubmit": (".agents/skills/wf-ask/reader.py", 360, "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
 }
+desired = {event: {"type": "command", "command": command(script), "timeout": seconds}
+           for event, (script, seconds, _) in KIT_HOOKS.items() if script in present}
 def kit_entry(h):
-    return isinstance(h, dict) and any(k in str(h.get("command", "")) for k in ("approval-gate.py", "wf-context/context.py"))
-for path, desired in want_hook.items():
-    want = want_any and path == ".claude/settings.json"  # Codex 에는 정보 훅을 두지 않는다(위 ① 설명)
+    return isinstance(h, dict) and any(k in str(h.get("command", "")) for k in ("approval-gate.py", "wf-context/context.py", "wf-ask/reader.py"))
+for path in (".claude/settings.json", ".codex/hooks.json"):
+    want = desired if path == ".claude/settings.json" else {}  # Codex 에는 키트 훅을 두지 않는다(위 설명)
     exists = os.path.exists(path)
     if not exists and not want:
         continue
@@ -94,7 +99,7 @@ for path, desired in want_hook.items():
         continue
     before = json.dumps(data)
     hooks = data.get("hooks", {})
-    kept_desired, removed_gate = False, False
+    kept, removed_gate, removed_kit = set(), False, False
     for event in list(hooks):
         if not isinstance(hooks[event], list):
             continue
@@ -104,22 +109,24 @@ for path, desired in want_hook.items():
             if not isinstance(inner, list):
                 groups.append(g)
                 continue
-            kept = []
+            left = []
             for h in inner:
-                if want and event == "SessionStart" and h == desired and not kept_desired:
-                    kept.append(h); kept_desired = True  # 이미 같은 항목이 있으면 자리를 옮기지 않는다(다시 실행해도 그대로)
+                if want.get(event) == h and event not in kept:
+                    left.append(h); kept.add(event)  # 이미 같은 항목이 있으면 자리를 옮기지 않는다(다시 실행해도 그대로)
                 elif kit_entry(h):
                     removed_gate = removed_gate or "approval-gate.py" in str(h.get("command", ""))
+                    removed_kit = True
                 else:
-                    kept.append(h)
-            if kept or not inner:
-                groups.append({**g, "hooks": kept})
+                    left.append(h)
+            if left or not inner:
+                groups.append({**g, "hooks": left})
         if groups:
             hooks[event] = groups
         else:
             del hooks[event]
-    if want and not kept_desired:
-        hooks.setdefault("SessionStart", []).append({"hooks": [desired]})
+    added = [event for event in want if event not in kept]
+    for event in added:
+        hooks.setdefault(event, []).append({"hooks": [want[event]]})
     if hooks:
         data["hooks"] = hooks
     elif "hooks" in data:
@@ -138,13 +145,13 @@ for path, desired in want_hook.items():
     os.replace(tmp, path)
     if removed_gate:
         print(f"Removed old approval gate hook entries from {path} (other hooks and settings kept).")
-    if want and not kept_desired:
-        print(f"Context hook (information only, never blocks) registered in {path} SessionStart (other hooks and settings kept).")
-    elif not want:
+    for event in added:
+        print(f"{KIT_HOOKS[event][2]} registered in {path} {event} (other hooks and settings kept).")
+    if removed_kit and not added and not removed_gate:
         print(f"Removed kit hook entries from {path} (other hooks and settings kept).")
 PY
-  [ "$1" = apply ] && [ "$want" = 1 ] \
-    && printf '%s\n' 'Codex gets no kit hook (no trust prompt from the kit). At start, target change or resume, run: python3 .agents/skills/wf-context/context.py inspect'
+  [ "$1" = apply ] && [ -n "$present" ] \
+    && printf '%s\n' 'Codex gets no kit hook (no trust prompt from the kit). At start, target change or resume, run: python3 .agents/skills/wf-context/context.py inspect; before each reply, follow wf-ask step 1 (run the reader yourself).'
   return 0
 }
 
