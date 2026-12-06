@@ -202,7 +202,7 @@ class ReaderTest(unittest.TestCase):
         self.assertNotIn("훅이 넣은 글", call)
         self.assertNotIn("environment_context", call)
         runs = list((self.root / "work/ask/reader-runs").glob("*.json"))
-        self.assertEqual(json.loads(runs[0].read_text())["run"]["tokens"], 127)
+        self.assertEqual({k: json.loads(runs[0].read_text())["run"][k] for k in ("tokens", "cached")}, {"tokens": 120, "cached": 7})
 
     def test_hook_reports_failure_without_blocking(self):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))

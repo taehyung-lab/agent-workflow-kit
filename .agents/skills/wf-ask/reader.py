@@ -170,7 +170,7 @@ def run_claude_reader(task, root, timeout):
 
 def run_codex_reader(task, root, model, timeout):
     """codex exec 읽기 전용 모래상자. 훅을 끄고(--disable hooks) 대화 목록에 남기지 않는다(--ephemeral).
-    토큰은 --json 의 turn.completed 사용량을 더한다."""
+    토큰은 --json 의 turn.completed 사용량을 더한다. Codex 의 input_tokens 는 캐시에서 읽은 몫(cached_input_tokens)을 포함한다."""
     with tempfile.TemporaryDirectory() as tmp:
         reply = Path(tmp) / "reply.md"
         cmd = ["codex", "exec", "--ephemeral", "--disable", "hooks", "-s", "read-only", "--skip-git-repo-check",
@@ -184,7 +184,8 @@ def run_codex_reader(task, root, model, timeout):
             raise ReaderFailed(f"{timeout}초 안에 끝나지 않아 멈췄다")
         text = reply.read_text(encoding="utf-8", errors="replace") if reply.is_file() else ""
     usage = [json.loads(line).get("usage") or {} for line in done.stdout.splitlines() if '"turn.completed"' in line]
-    run = {"turns": len(usage), "tokens": sum(v for u in usage for k, v in u.items() if k.endswith("tokens") and isinstance(v, int))}
+    run = {"turns": len(usage), "tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in usage),
+           "cached": sum(u.get("cached_input_tokens", 0) for u in usage)}
     if done.returncode or not text.strip():
         raise ReaderFailed(f"독자가 끝내지 못했다(종료 {done.returncode}): {done.stderr[-300:]}")
     return text, run
