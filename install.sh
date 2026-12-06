@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 키트를 대상 저장소에 처음 설치하거나(--update 없이), 설치된 저장소의 키트 소유 부분만 키트의 현재 커밋으로 교체한다.
 # 키트 소유 부분: AGENTS.md의 표시 영역, CLAUDE.md, 키트 .agents/skills 아래 파일. 그 밖은 프로젝트가 관리한다.
-# 훅: Claude 프로젝트 설정에 세션 시작 정보 훅과 사용자 말마다 도는 요구 독자 훅(둘 다 차단 없음)을 두고, Codex 설정의 키트 훅과 v3.0 이하의 승인 관문 훅 항목은 지운다(kit_hooks). 다른 훅·설정은 그대로 둔다.
+# 훅: Claude 프로젝트 설정에 세션 시작 정보 훅과 사용자 말마다 도는 요구 독자 훅(둘 다 차단 없음)을 두고, 프로젝트 Codex 설정의 키트 훅과 v3.0 이하의 승인 관문 훅 항목은 지운다(kit_hooks).
+# Codex 의 요구 독자 훅은 사용자 전역 Codex 설정에 하나만 둔다(codex_reader_hook). 다른 훅·설정은 그대로 둔다.
 # macOS 기본 bash 3.2에서 돌도록 mapfile·빈 배열 확장을 쓰지 않는다.
 set -Eeuo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -47,8 +48,8 @@ trap 'rm -f "$assembled"; printf "%s\n" "Install failed; partial files may remai
 #   ① SessionStart → wf-context/context.py hook (v3.2~): 위치·커밋·키트 버전 정보만 넣는다.
 #   ② UserPromptSubmit → wf-ask/reader.py hook (설계안 C~): 사용자 말마다 답보다 먼저 읽기 전용 독자를 돌리고,
 #      근거 줄을 대조한 조사 결과를 넣는다. 독자 시간 상한(reader.py READ_SECONDS)보다 훅 제한 시간을 길게 둔다.
-#   Codex(.codex/hooks.json)에는 두지 않고 있던 항목을 지운다(v3.5~): Codex 는 경로·명령마다 훅 신뢰를 따로 묻고, 신뢰 전에는
-#   경고 없이 건너뛰어 새 워크트리·자동 실행에서 정보를 넣지 못하면서 확인창만 늘렸다. Codex 는 wf-ask 1 의 직접 실행 경로를 쓴다.
+#   프로젝트 Codex 설정(.codex/hooks.json)에는 두지 않고 있던 항목을 지운다(v3.5~): Codex 는 훅 파일 경로·명령마다 신뢰를 따로 묻고,
+#   신뢰 전에는 경고 없이 건너뛰어 워크트리마다 확인창만 늘었다. 그래서 Codex 독자 훅은 경로가 하나인 전역 설정에 둔다(codex_reader_hook).
 #   v3.0 이하의 승인 관문 훅(명령에 approval-gate.py): 지운다.
 # $1 = check: 쓰기 전에, 고칠 파일이 일반 파일이고 올바른 JSON 객체인지만 확인한다(깨졌으면 멈춘다). $1 = apply: 맞춘다.
 kit_hook_scripts='.agents/skills/wf-context/context.py .agents/skills/wf-ask/reader.py'
@@ -151,8 +152,50 @@ for path in (".claude/settings.json", ".codex/hooks.json"):
         print(f"Removed kit hook entries from {path} (other hooks and settings kept).")
 PY
   [ "$1" = apply ] && [ -n "$present" ] \
-    && printf '%s\n' 'Codex gets no kit hook (no trust prompt from the kit). At start, target change or resume, run: python3 .agents/skills/wf-context/context.py inspect; before each reply, follow wf-ask step 1 (run the reader yourself).'
+    && printf '%s\n' 'Codex gets no session-start hook. At start, target change or resume, run: python3 .agents/skills/wf-context/context.py inspect'
+  case " $present " in *" .agents/skills/wf-ask/reader.py "*) codex_reader_hook "$1" ;; esac
   return 0
+}
+
+# Codex 요구 독자 훅: 사용자 전역 Codex 설정($CODEX_HOME/hooks.json, 기본 ~/.codex)의 UserPromptSubmit 에 하나만 둔다.
+# 왜 전역인가: Codex 는 훅 파일 경로마다 신뢰를 받아 두므로, 프로젝트·워크트리마다 두면 새 워크트리마다 확인창이 뜨고
+# 신뢰 전에는 조용히 건너뛴다. 전역 한 곳이면 처음 한 번 신뢰한 뒤 모든 저장소에서 돈다.
+# 명령은 저장소마다 같은 글자다(신뢰가 명령 글자에 묶인다): 세션 폴더의 git 최상위에 키트 독자가 없으면 아무것도 하지 않는다.
+# Codex 를 쓰지 않는 사용자(설정 폴더 없음)에게는 폴더를 만들지 않는다. 전역 항목은 지우지 않는다: 다른 저장소가 쓰고 있을 수 있다.
+codex_reader_hook() {
+  local home="${CODEX_HOME:-$HOME/.codex}"
+  [ -d "$home" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  CODEX_HOOKS="$home/hooks.json" python3 -I - "$1" <<'PY' || fail "Could not read Codex hook settings in $home/hooks.json; fix the JSON, then retry"
+import json, os, sys
+mode, path = sys.argv[1], os.environ["CODEX_HOOKS"]
+COMMAND = ('r=$(git rev-parse --show-toplevel 2>/dev/null) && f="$r/.agents/skills/wf-ask/reader.py" && [ -f "$f" ] '
+           '&& command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook codex 2>/dev/null; exit 0')
+want = {"type": "command", "command": COMMAND, "timeout": 360}
+raw = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+data = json.loads(raw) if raw.strip() else {}
+hooks = data.get("hooks", {}) if isinstance(data, dict) else None
+if not isinstance(hooks, dict) or not isinstance(hooks.get("UserPromptSubmit", []), list):
+    sys.exit(1)
+if mode == "check":
+    sys.exit(0)
+groups = data.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
+ours = [h for g in groups if isinstance(g, dict) for h in g.get("hooks") or [] if "wf-ask/reader.py" in str(h.get("command", ""))]
+if ours == [want]:
+    sys.exit(0)
+for g in groups:  # 예전 키트 독자 항목만 빼고 같은 그룹의 다른 훅은 그대로 둔다
+    if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+        g["hooks"] = [h for h in g["hooks"] if "wf-ask/reader.py" not in str(h.get("command", ""))]
+groups[:] = [g for g in groups if not (isinstance(g, dict) and g.get("hooks") == [])]
+groups.append({"hooks": [want]})
+tmp = path + ".kit-tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
+print(f"Reader hook registered in {path} UserPromptSubmit for every repository with the kit (other hooks kept). "
+      "Codex skips it until you trust it once: start codex and accept the hook review.")
+PY
 }
 
 # 처음 설치: 키트 소유 경로가 하나라도 있으면 쓰기 전에 멈춘다

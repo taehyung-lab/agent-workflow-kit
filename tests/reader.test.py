@@ -1,5 +1,5 @@
 """요구 독자 훅(wf-ask/reader.py): 독자가 낸 사실·상황 가운데 근거 줄이 실제 파일과 글자로 맞는 것만 주 담당자 입력에 남고,
-독자를 돌리지 못해도 세션을 막지 않고 그 사실을 넣는지 본다. 모델은 쓰지 않는다: PATH 앞에 가짜 claude 를 둔다.
+독자를 돌리지 못해도 세션을 막지 않고 그 사실을 넣는지 본다. 모델은 쓰지 않는다: PATH 앞에 가짜 claude·codex 를 둔다.
 
 임시 프로젝트: 판 v1 에서 save() 가 이름만 저장하고, 지금 작업 트리에서는 이름과 날짜를 저장한다.
 """
@@ -39,6 +39,17 @@ FAKE_CLAUDE = textwrap.dedent("""\
 """)
 
 
+FAKE_CODEX = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import json, os, sys
+    args = sys.argv[1:]
+    task = sys.stdin.read()
+    open(os.environ["FAKE_TASK_LOG"], "a").write(" ".join(args) + "\\n" + task + "\\n=====\\n")
+    open(args[args.index("-o") + 1], "w").write("```json\\n" + open(os.environ["FAKE_TABLE"]).read() + "\\n```")
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 7, "output_tokens": 20}}))
+""")
+
+
 def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
 
@@ -73,17 +84,18 @@ class ReaderTest(unittest.TestCase):
         (self.root / "app.py").write_text(NOW)
         shutil.copytree(KIT / ".agents/skills/wf-ask", self.root / ".agents/skills/wf-ask", ignore=shutil.ignore_patterns("__pycache__"))
         (self.tmp / "bin").mkdir()
-        fake = self.tmp / "bin/claude"
-        fake.write_text(FAKE_CLAUDE)
-        fake.chmod(0o755)
+        for name, body in (("claude", FAKE_CLAUDE), ("codex", FAKE_CODEX)):
+            fake = self.tmp / "bin" / name
+            fake.write_text(body)
+            fake.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FAKE_TASK_LOG": str(self.tmp / "tasks.txt"),
                     "FAKE_TABLE": str(self.tmp / "table.json")}
         self.env.pop(reader.GUARD, None)
 
-    def hook(self, prompt=TURN, transcript="", **env):
+    def hook(self, prompt=TURN, transcript="", host="claude", **env):
         script = self.root / ".agents/skills/wf-ask/reader.py"
-        event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "transcript_path": transcript})
-        done = subprocess.run([sys.executable, "-I", str(script), "hook"], input=event, capture_output=True, text=True,
+        event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "transcript_path": transcript, "model": "m-host"})
+        done = subprocess.run([sys.executable, "-I", str(script), "hook", host], input=event, capture_output=True, text=True,
                               env={**self.env, **env}, cwd=self.root, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
@@ -168,6 +180,29 @@ class ReaderTest(unittest.TestCase):
         self.assertIn('"id": "Q1"', second.split("## 이전 표")[1].split("## 대화")[0])
         self.assertIn("### 사용자 말 2\n진행", second)
         self.assertIn("### 보낸 글(말 1 뒤, 출처 아님)\n확인했습니다.", second)
+
+    def test_codex_hook_reads_codex_transcript_and_runs_codex_reader_read_only(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        transcript = self.tmp / "rollout.jsonl"
+        item = lambda role, kind, text: {"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
+        transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [
+            item("user", "input_text", "<environment_context>\n  <cwd>/x</cwd>\n</environment_context>"),
+            item("user", "input_text", TURN),
+            item("developer", "input_text", "[요구 조사 결과] 훅이 넣은 글"),
+            item("assistant", "output_text", "확인했습니다."),
+            {"type": "event_msg", "payload": {"type": "user_message", "message": TURN}}]) + "\n")
+        text = self.hook(prompt="진행", transcript=str(transcript), host="codex")
+        self.assertIn("v1 의 save 는 이름만 저장한다 (v1:app.py:2)", text)
+        call = (self.tmp / "tasks.txt").read_text()
+        args = call.splitlines()[0].split()
+        self.assertEqual(args[:2], ["exec", "--ephemeral"])
+        self.assertEqual(args[args.index("-s") + 1], "read-only")
+        self.assertEqual(args[args.index("-m") + 1], "m-host")  # 말을 받은 Codex 와 같은 모델
+        self.assertIn("### 사용자 말 1\n" + TURN + "\n\n### 보낸 글(말 1 뒤, 출처 아님)\n확인했습니다.\n\n### 사용자 말 2\n진행", call)
+        self.assertNotIn("훅이 넣은 글", call)
+        self.assertNotIn("environment_context", call)
+        runs = list((self.root / "work/ask/reader-runs").glob("*.json"))
+        self.assertEqual(json.loads(runs[0].read_text())["run"]["tokens"], 127)
 
     def test_hook_reports_failure_without_blocking(self):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))

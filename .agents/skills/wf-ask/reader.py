@@ -6,13 +6,15 @@
 넣어 주자 필요한 질문이 늘고 자료로 알 수 있는 질문이 줄었다. 그래서 조사는 매 말 앞에서 늘 돌고,
 근거 대조는 모델이 아니라 이 코드가 한다.
 
-  python3 .agents/skills/wf-ask/reader.py hook
-      Claude Code UserPromptSubmit 훅(키트 설치기가 .claude/settings.json 에 건다). 표준 입력은 훅 JSON.
+  python3 .agents/skills/wf-ask/reader.py hook [claude|codex]
+      사용자 말 훅(UserPromptSubmit). 키트 설치기가 Claude 는 프로젝트 .claude/settings.json 에, Codex 는 사용자 전역
+      ~/.codex/hooks.json 에 건다(Codex 는 훅 파일 경로마다 신뢰를 받으므로 워크트리마다 묻지 않게 한 곳에 둔다).
+      표준 입력은 훅 JSON. 독자는 그 말을 받은 도구와 같은 도구로 돌린다(Codex 판을 재면 Codex 만 쓰게).
   python3 .agents/skills/wf-ask/reader.py check <독자 표.json> --turn <사용자 말 파일> [--turn ...]
       훅이 없는 도구: 직접 띄운 독자의 표를 같은 대조에 넣고, 주 담당자가 쓸 글을 낸다(--turn 순서가 말 번호).
 
 hook 의 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
-→ claude -p 읽기 전용(차례·시간 상한) → 출력의 마지막 JSON → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
+→ claude -p 또는 codex exec 읽기 전용(시간 상한) → 출력의 마지막 JSON → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
 → 주 담당자 입력(additionalContext). 어느 단계가 실패해도 세션을 막지 않고 실패 사실을 넣는다(늘 종료 0).
 실행마다 독자 원문·시간·토큰을 work/ask/reader-runs/ 에 남긴다.
 """
@@ -22,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -34,7 +37,8 @@ import situations  # noqa: E402  인용 대조·이전 표 보존·질문 목록
 # 설치기가 거는 훅 제한 시간(installer 의 READER_HOOK_SECONDS)은 READ_SECONDS 보다 길어야 실패 사실을 넣을 수 있다.
 READ_TURNS = 24
 READ_SECONDS = 300
-READER_MODEL = "sonnet"  # 읽기만 하는 일이라 주 담당자보다 싼 모델로 충분하고, 말마다 돌므로 비용을 고정해 둔다
+READER_MODEL = "sonnet"  # Claude: 읽기만 하는 일이라 주 담당자보다 싼 모델로 충분하고, 말마다 돌므로 비용을 고정해 둔다
+# Codex 는 주 담당자 모델(훅 입력의 model)을 그대로 쓴다: 차례 상한 옵션이 없어 시간 상한만 둔다.
 GUARD = "AGENT_WORKFLOW_KIT_READER"  # 독자 세션도 같은 프로젝트 설정을 읽으므로, 그 안에서 이 훅이 다시 돌지 않게 한다
 READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git show:*)", "Bash(git grep:*)", "Bash(git log:*)", "Bash(git diff:*)",
               "Bash(git ls-tree:*)", "Bash(git tag:*)", "Bash(git branch:*)", "Bash(git rev-parse:*)"]
@@ -48,9 +52,25 @@ class ReaderFailed(Exception):
     """독자를 돌리지 못했거나 쓸 수 있는 결과가 없다. 사유는 주 담당자 입력에 그대로 들어간다."""
 
 
+def message_of(event):
+    """대화 기록 한 줄에서 대화 메시지(role, content)만 꺼낸다. 두 도구의 기록 형식이 다르다.
+    Claude: {"type": "user"|"assistant", "message": {...}}. 같은 기록의 API 요청 사본(type api-request-blob 등)도
+            role user 로 남아 말을 두 번 세게 되므로 type 으로 거른다.
+    Codex:  {"type": "response_item", "payload": {"type": "message", "role": ..., "content": [...]}}.
+            훅이 넣은 글은 role developer 라 빠진다."""
+    if not isinstance(event, dict) or event.get("isMeta"):
+        return None
+    if event.get("type") in ("user", "assistant"):
+        return event.get("message") if isinstance(event.get("message"), dict) else None
+    payload = event.get("payload")
+    if event.get("type") == "response_item" and isinstance(payload, dict):
+        return payload  # 메시지가 아닌 항목(도구 호출·추론)은 role 이 없어 conversation 에서 빠진다
+    return None
+
+
 def conversation(transcript_path, prompt):
     """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
-    도구 결과·훅이 넣은 글처럼 사용자가 쓰지 않은 user 항목은 뺀다."""
+    도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다."""
     turns, sent = [], []
     try:
         lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines() if transcript_path else []
@@ -61,12 +81,12 @@ def conversation(transcript_path, prompt):
             event = json.loads(line)
         except ValueError:
             continue
-        # 대화 항목만 본다: 같은 기록에 API 요청 사본(type api-request-blob 등)도 role user 로 남아 말을 두 번 세게 된다
-        message = event.get("message") if isinstance(event, dict) and event.get("type") in ("user", "assistant") else None
-        if not isinstance(message, dict) or event.get("isMeta") or message.get("role") not in ("user", "assistant"):
+        message = message_of(event)
+        if not message or message.get("role") not in ("user", "assistant"):
             continue
         content = message.get("content")
-        parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text"]
+        parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content or [] if isinstance(p, dict)
+                                                            and p.get("type") in ("text", "input_text", "output_text")]
         text = "\n".join(p for p in parts if p and not p.lstrip().startswith("<")).strip()
         if not text:
             continue
@@ -117,9 +137,15 @@ def reader_task(turns, sent, revision_text, previous):
     return f"{brief}\n\n## 판 목록\n{revision_text}\n\n## 이전 표\n{prior}\n\n## 대화\n" + "\n\n".join(talk) + "\n"
 
 
-def run_reader(task, root, timeout=READ_SECONDS):
-    """독자를 읽기 전용 claude -p 로 돌리고 (응답 글, 실행 정보)를 낸다. 사용자 전역 설정(다른 훅·명령 바꾸기)은
-    읽지 않아 허용한 읽기 명령이 그대로 돈다."""
+def run_reader(task, root, host="claude", model=None, timeout=READ_SECONDS):
+    """독자를 말을 받은 도구로 읽기 전용 실행하고 (응답 글, 실행 정보)를 낸다."""
+    if host == "codex":
+        return run_codex_reader(task, root, model, timeout)
+    return run_claude_reader(task, root, timeout)
+
+
+def run_claude_reader(task, root, timeout):
+    """claude -p. 사용자 전역 설정(다른 훅·명령 바꾸기)은 읽지 않아 허용한 읽기 명령이 그대로 돈다."""
     cmd = ["claude", "-p", "--output-format", "json", "--model", READER_MODEL, "--max-turns", str(READ_TURNS),
            "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
            "--permission-mode", "dontAsk", "--allowedTools", *READ_TOOLS, "--disallowedTools", *WRITE_TOOLS]
@@ -140,6 +166,28 @@ def run_reader(task, root, timeout=READ_SECONDS):
     if out.get("is_error") or out.get("subtype") != "success":
         raise ReaderFailed(f"독자가 끝내지 못했다({out.get('subtype')}, {run['turns']}차례)")
     return str(out.get("result") or ""), run
+
+
+def run_codex_reader(task, root, model, timeout):
+    """codex exec 읽기 전용 모래상자. 훅을 끄고(--disable hooks) 대화 목록에 남기지 않는다(--ephemeral).
+    토큰은 --json 의 turn.completed 사용량을 더한다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        reply = Path(tmp) / "reply.md"
+        cmd = ["codex", "exec", "--ephemeral", "--disable", "hooks", "-s", "read-only", "--skip-git-repo-check",
+               "--json", "-o", str(reply), *(["-m", model] if model else []), "-"]
+        try:
+            done = subprocess.run(cmd, cwd=root, input=task, capture_output=True, text=True, timeout=timeout,
+                                  env={**os.environ, GUARD: "1"})
+        except FileNotFoundError:
+            raise ReaderFailed("codex 명령을 찾지 못했다")
+        except subprocess.TimeoutExpired:
+            raise ReaderFailed(f"{timeout}초 안에 끝나지 않아 멈췄다")
+        text = reply.read_text(encoding="utf-8", errors="replace") if reply.is_file() else ""
+    usage = [json.loads(line).get("usage") or {} for line in done.stdout.splitlines() if '"turn.completed"' in line]
+    run = {"turns": len(usage), "tokens": sum(v for u in usage for k, v in u.items() if k.endswith("tokens") and isinstance(v, int))}
+    if done.returncode or not text.strip():
+        raise ReaderFailed(f"독자가 끝내지 못했다(종료 {done.returncode}): {done.stderr[-300:]}")
+    return text, run
 
 
 def last_json(text):
@@ -276,7 +324,7 @@ def save(root, name, record):
     os.replace(tmp, target)
 
 
-def hook():
+def hook(host):
     try:
         event = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -290,7 +338,7 @@ def hook():
     previous = previous_table(root, turns)
     run, raw = {"started": started}, ""
     try:
-        raw, info = run_reader(reader_task(turns, sent, revisions(root), previous), root)
+        raw, info = run_reader(reader_task(turns, sent, revisions(root), previous), root, host, event.get("model"))
         run.update(info)
         table = last_json(raw)
         if table is None:
@@ -330,12 +378,12 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("hook")
+    sub.add_parser("hook").add_argument("host", nargs="?", choices=("claude", "codex"), default="claude")
     one = sub.add_parser("check")
     one.add_argument("table")
     one.add_argument("--turn", action="append", required=True)
     args = parser.parse_args()
-    return hook() if args.command == "hook" else check(args)
+    return hook(args.host) if args.command == "hook" else check(args)
 
 
 if __name__ == "__main__":

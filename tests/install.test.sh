@@ -8,6 +8,7 @@ set -uo pipefail
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 pass=0; failed=0
+export CODEX_HOME="$tmp/codex-home"  # 사용자 전역 Codex 설정에 쓰지 않는다. 폴더가 없으면 설치기는 Codex 훅을 건너뛴다
 ok() { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
 ng() { failed=$((failed+1)); printf 'FAIL %s\n' "$1"; }
 kit="$tmp/kit"
@@ -216,6 +217,25 @@ if install "$t" && grep -q 'information only' "$tmp/out" && grep -q 'Reader hook
   && kit_hook_ok "$t2/.claude/settings.json" '{}' && [ ! -e "$t2/.codex" ] \
   && grep -q 'CLAUDE_PROJECT_DIR' "$t2/.claude/settings.json" && grep -q 'context.py inspect' "$tmp/out" \
   && [ ! -e "$t2/.agents/skills/wf-design" ] && [ -f "$t2/.agents/skills/wf-context/context.py" ]; then ok "fresh install adds only the Claude information and reader hooks, no Codex hook, keeps existing hooks and permissions"; else ng "fresh install adds only the Claude information and reader hooks, no Codex hook, keeps existing hooks and permissions"; cat "$tmp/err"; fi
+
+# Codex 요구 독자 훅: 전역 Codex 설정(CODEX_HOME)이 있으면 UserPromptSubmit 에 하나만 더하고 다른 훅은 그대로 둔다.
+# 다시 설치해도 그대로이고, 예전 키트 독자 항목은 바꿔 끼운다. 명령은 키트가 없는 저장소·저장소 밖에서 아무것도 내지 않고 0 이다.
+mkdir -p "$CODEX_HOME"
+printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"orca.sh"},{"type":"command","command":"python3 old/.agents/skills/wf-ask/reader.py hook codex"}]}]}}' > "$CODEX_HOME/hooks.json"
+t="$tmp/codex-reader"; mkdir "$t"
+codex_entries() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" | ".join(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"]))' "$CODEX_HOME/hooks.json"; }
+if install "$t" && grep -q 'Reader hook registered in .*codex-home/hooks.json' "$tmp/out" && first=$(cat "$CODEX_HOME/hooks.json") \
+  && [ "$(codex_entries | grep -o 'wf-ask/reader.py' | wc -l | tr -d ' ')" = 1 ] && codex_entries | grep -q '^orca.sh | .*hook codex .*exit 0$' \
+  && install --update "$t" && [ "$(cat "$CODEX_HOME/hooks.json")" = "$first" ] && [ ! -e "$t/.codex" ]; then
+  ok "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"
+else ng "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"; cat "$tmp/err"; fi
+xcmd=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"] if "reader.py" in h["command"]))' "$CODEX_HOME/hooks.json")
+mkdir -p "$tmp/no-kit-repo" "$tmp/not-a-repo"; git -C "$tmp/no-kit-repo" init -q
+if [ -z "$(cd "$tmp/no-kit-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/no-kit-repo" && echo '{}' | sh -c "$xcmd") \
+  && [ -z "$(cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd"); then
+  ok "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"
+else ng "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"; fi
+rm -rf "$CODEX_HOME"
 
 # 훅 명령: python3·git 이 없거나 키트 파일이 없어도 아무것도 내지 않고 0. 있으면 정보 JSON 을 내고 0(git 저장소가 아니어도)
 cmd_of() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["SessionStart"] for h in g["hooks"] if "wf-context" in h["command"]))' "$1"; }
