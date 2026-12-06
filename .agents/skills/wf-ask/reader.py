@@ -34,14 +34,15 @@ sys.dont_write_bytecode = True  # 훅은 제품 저장소 안에서 돈다: 키�
 import situations  # noqa: E402  인용 대조·이전 표 보존·질문 목록은 주 담당자의 표와 같은 규칙을 쓴다
 
 # 비용 상한: 말 한 번마다 독자 세션이 하나 더 돈다. 차례(모델이 도구를 부르는 횟수의 묶음)와 시간을 묶어 둔다.
-# 설치기가 거는 훅 제한 시간(installer 의 READER_HOOK_SECONDS)은 READ_SECONDS 보다 길어야 실패 사실을 넣을 수 있다.
+# 설치기가 거는 훅 제한 시간(install.sh 의 reader_hook_seconds)은 READ_SECONDS 보다 길어야 실패 사실을 넣을 수 있다.
 READ_TURNS = 24
 READ_SECONDS = 300
 READER_MODEL = "sonnet"  # Claude: 읽기만 하는 일이라 주 담당자보다 싼 모델로 충분하고, 말마다 돌므로 비용을 고정해 둔다
 # Codex 는 주 담당자 모델(훅 입력의 model)을 그대로 쓴다: 차례 상한 옵션이 없어 시간 상한만 둔다.
 GUARD = "AGENT_WORKFLOW_KIT_READER"  # 독자 세션도 같은 프로젝트 설정을 읽으므로, 그 안에서 이 훅이 다시 돌지 않게 한다
-READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git show:*)", "Bash(git grep:*)", "Bash(git log:*)", "Bash(git diff:*)",
-              "Bash(git ls-tree:*)", "Bash(git tag:*)", "Bash(git branch:*)", "Bash(git rev-parse:*)"]
+# git tag·branch 는 지우기·만들기도 하므로 주지 않는다: 판 이름은 revisions() 가 독자 입력에 넣는다.
+READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git show:*)", "Bash(git grep:*)", "Bash(git log:*)", "Bash(git ls-tree:*)",
+              "Bash(git rev-parse:*)"]
 WRITE_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"]
 WORKTREE = "worktree"  # 근거 줄의 rev 가 이 값이면 커밋이 아니라 지금 작업 트리의 파일이다
 SENT_CHARS = 2000  # 보낸 글은 출처가 아니라 무엇을 물었는지 알리는 맥락이라 앞부분만 넘긴다
@@ -353,7 +354,7 @@ def hook(host):
         text = brief_for_reply(table, result, dropped, run)
         save(root, "reader.json", {"turns": turns, "table": table})
         run.update(kept_facts=len(table.get("facts") or []), dropped=dropped)
-    except (ReaderFailed, ValueError, OSError) as exc:
+    except Exception as exc:  # 독자 표는 모델 출력이라 모양을 다 막을 수 없다: 어떤 오류든 주 담당자에게 실패 사실로 넣는다
         run["seconds"] = round(time.time() - started)
         run["error"] = str(exc)
         text = failure_note(exc)

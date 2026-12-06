@@ -225,7 +225,7 @@ printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"orc
 t="$tmp/codex-reader"; mkdir "$t"
 codex_entries() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" | ".join(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"]))' "$CODEX_HOME/hooks.json"; }
 if install "$t" && grep -q 'Reader hook registered in .*codex-home/hooks.json' "$tmp/out" && first=$(cat "$CODEX_HOME/hooks.json") \
-  && [ "$(codex_entries | grep -o 'wf-ask/reader.py' | wc -l | tr -d ' ')" = 1 ] && codex_entries | grep -q '^orca.sh | .*hook codex .*exit 0$' \
+  && [ "$(codex_entries | grep -o 'wf-ask/reader.py' | wc -l | tr -d ' ')" = 1 ] && codex_entries | tr '\n' ' ' | grep -q '^orca.sh | .*hook codex .*exit 0 *$' \
   && install --update "$t" && [ "$(cat "$CODEX_HOME/hooks.json")" = "$first" ] && [ ! -e "$t/.codex" ]; then
   ok "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"
 else ng "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"; cat "$tmp/err"; fi
@@ -235,6 +235,14 @@ if [ -z "$(cd "$tmp/no-kit-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/n
   && [ -z "$(cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd"); then
   ok "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"
 else ng "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"; fi
+# 남의 저장소에 심은 독자 파일: Codex 에서 신뢰하지 않은 프로젝트면 돌지 않고, 신뢰하면 돈다
+mkdir -p "$tmp/planted/.agents/skills/wf-ask"; git -C "$tmp/planted" init -q
+printf 'print("RAN")\n' > "$tmp/planted/.agents/skills/wf-ask/reader.py"
+untrusted=$(cd "$tmp/planted" && echo '{}' | sh -c "$xcmd")
+printf '[projects."%s"]\ntrust_level = "trusted"\n' "$tmp/planted" > "$CODEX_HOME/config.toml"
+trusted=$(cd "$tmp/planted" && echo '{}' | sh -c "$xcmd")
+if [ -z "$untrusted" ] && [ "$trusted" = RAN ]; then ok "Codex reader hook runs a repository's reader only in a project trusted in Codex"
+else ng "Codex reader hook runs a repository's reader only in a project trusted in Codex ($untrusted/$trusted)"; fi
 rm -rf "$CODEX_HOME"
 
 # 훅 명령: python3·git 이 없거나 키트 파일이 없어도 아무것도 내지 않고 0. 있으면 정보 JSON 을 내고 0(git 저장소가 아니어도)

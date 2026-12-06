@@ -53,6 +53,7 @@ trap 'rm -f "$assembled"; printf "%s\n" "Install failed; partial files may remai
 #   v3.0 이하의 승인 관문 훅(명령에 approval-gate.py): 지운다.
 # $1 = check: 쓰기 전에, 고칠 파일이 일반 파일이고 올바른 JSON 객체인지만 확인한다(깨졌으면 멈춘다). $1 = apply: 맞춘다.
 kit_hook_scripts='.agents/skills/wf-context/context.py .agents/skills/wf-ask/reader.py'
+reader_hook_seconds=360  # 독자 시간 상한(reader.py READ_SECONDS=300)보다 길게: 시간 초과도 실패 사실로 넣을 수 있게. Claude·Codex 훅이 같이 쓴다
 kit_hooks() {
   local f s found='' present=''
   for s in $kit_hook_scripts; do  # 처음 설치의 check 는 아직 파일을 쓰기 전이라 키트 커밋에서 본다
@@ -70,7 +71,7 @@ kit_hooks() {
     [ "$1" = check ] || printf 'Hook settings NOT updated (python3 not found). Kit hooks are not registered; run python3 .agents/skills/wf-context/context.py inspect when python3 is available.%s\n' "${found:+ Remove entries running approval-gate.py from$found by hand.}"
     return 0
   fi
-  KIT_HOOK_PRESENT=$present python3 -I - "$1" <<'PY' || fail "Could not read hook settings in$found; fix the JSON, then retry"
+  KIT_HOOK_PRESENT=$present READER_HOOK_SECONDS=$reader_hook_seconds python3 -I - "$1" <<'PY' || fail "Could not read hook settings in$found; fix the JSON, then retry"
 import json, os, sys
 mode, present = sys.argv[1], os.environ.get("KIT_HOOK_PRESENT", "").split()
 # 훅 명령: 키트 파일이나 python3 가 없으면 아무것도 내지 않고 0 으로 끝난다(세션을 막지 않는다). Claude Code 는 프로젝트 폴더를 CLAUDE_PROJECT_DIR 로 준다.
@@ -78,7 +79,7 @@ def command(script):
     return f'p="$CLAUDE_PROJECT_DIR"; f="$p/{script}"; [ -f "$f" ] && command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook 2>/dev/null; exit 0'
 KIT_HOOKS = {  # 칸 → (스크립트, 제한 초, 설치 안내)
     "SessionStart": (".agents/skills/wf-context/context.py", 10, "Context hook (information only, never blocks)"),
-    "UserPromptSubmit": (".agents/skills/wf-ask/reader.py", 360, "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
+    "UserPromptSubmit": (".agents/skills/wf-ask/reader.py", int(os.environ["READER_HOOK_SECONDS"]), "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
 }
 desired = {event: {"type": "command", "command": command(script), "timeout": seconds}
            for event, (script, seconds, _) in KIT_HOOKS.items() if script in present}
@@ -161,17 +162,29 @@ PY
 # 왜 전역인가: Codex 는 훅 파일 경로마다 신뢰를 받아 두므로, 프로젝트·워크트리마다 두면 새 워크트리마다 확인창이 뜨고
 # 신뢰 전에는 조용히 건너뛴다. 전역 한 곳이면 처음 한 번 신뢰한 뒤 모든 저장소에서 돈다.
 # 명령은 저장소마다 같은 글자다(신뢰가 명령 글자에 묶인다): 세션 폴더의 git 최상위에 키트 독자가 없으면 아무것도 하지 않는다.
+# 전역 훅은 열린 저장소의 파일을 실행하므로, 사용자가 Codex 에서 신뢰한 프로젝트(config.toml 의 trust_level = "trusted",
+# 그 폴더나 그 아래)에서만 돈다. 그래야 독자 파일을 심어 둔 남의 저장소를 열었을 때 그 코드가 말마다 돌지 않는다.
 # Codex 를 쓰지 않는 사용자(설정 폴더 없음)에게는 폴더를 만들지 않는다. 전역 항목은 지우지 않는다: 다른 저장소가 쓰고 있을 수 있다.
 codex_reader_hook() {
   local home="${CODEX_HOME:-$HOME/.codex}"
   [ -d "$home" ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
-  CODEX_HOOKS="$home/hooks.json" python3 -I - "$1" <<'PY' || fail "Could not read Codex hook settings in $home/hooks.json; fix the JSON, then retry"
+  CODEX_HOOKS="$home/hooks.json" READER_HOOK_SECONDS=$reader_hook_seconds python3 -I - "$1" <<'PY' || fail "Could not read Codex hook settings in $home/hooks.json; fix the JSON, then retry"
 import json, os, sys
 mode, path = sys.argv[1], os.environ["CODEX_HOOKS"]
+TRUSTED = """import os, sys, tomllib
+home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+try:
+    projects = tomllib.load(open(os.path.join(home, "config.toml"), "rb")).get("projects", {})
+except (OSError, ValueError):
+    sys.exit(1)
+root = os.path.realpath(sys.argv[1]) + "/"
+sys.exit(0 if any(isinstance(v, dict) and v.get("trust_level") == "trusted" and root.startswith(os.path.realpath(k).rstrip("/") + "/")
+                  for k, v in projects.items()) else 1)"""
 COMMAND = ('r=$(git rev-parse --show-toplevel 2>/dev/null) && f="$r/.agents/skills/wf-ask/reader.py" && [ -f "$f" ] '
-           '&& command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook codex 2>/dev/null; exit 0')
-want = {"type": "command", "command": COMMAND, "timeout": 360}
+           "&& command -v python3 >/dev/null 2>&1 && python3 -I -c '" + TRUSTED + "' \"$r\" "
+           '&& python3 -I "$f" hook codex 2>/dev/null; exit 0')
+want = {"type": "command", "command": COMMAND, "timeout": int(os.environ["READER_HOOK_SECONDS"])}
 raw = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
 data = json.loads(raw) if raw.strip() else {}
 hooks = data.get("hooks", {}) if isinstance(data, dict) else None
