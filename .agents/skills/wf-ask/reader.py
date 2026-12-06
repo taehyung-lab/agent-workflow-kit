@@ -56,15 +56,20 @@ def message_of(event):
     """대화 기록 한 줄에서 대화 메시지(role, content)만 꺼낸다. 두 도구의 기록 형식이 다르다.
     Claude: {"type": "user"|"assistant", "message": {...}}. 같은 기록의 API 요청 사본(type api-request-blob 등)도
             role user 로 남아 말을 두 번 세게 되므로 type 으로 거른다.
-    Codex:  {"type": "response_item", "payload": {"type": "message", "role": ..., "content": [...]}}.
+    Codex:  사용자 말은 {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", ...}}}.
+            같은 말이 response_item(role user) 로도 남지만, 그 줄에는 Codex 가 넣은 AGENTS.md 전문·환경 정보도 같은 role 로
+            섞여 있어 쓰지 않는다. 보낸 글은 {"type": "response_item", "payload": {"role": "assistant", ...}}.
             훅이 넣은 글은 role developer 라 빠진다."""
     if not isinstance(event, dict) or event.get("isMeta"):
         return None
     if event.get("type") in ("user", "assistant"):
         return event.get("message") if isinstance(event.get("message"), dict) else None
-    payload = event.get("payload")
-    if event.get("type") == "response_item" and isinstance(payload, dict):
-        return payload  # 메시지가 아닌 항목(도구 호출·추론)은 role 이 없어 conversation 에서 빠진다
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    if event.get("type") == "event_msg" and payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
+        return {"role": "user", "content": item.get("content")}
+    if event.get("type") == "response_item" and payload.get("role") == "assistant":
+        return payload
     return None
 
 
@@ -193,13 +198,12 @@ def run_codex_reader(task, root, model, timeout):
 
 def last_json(text):
     """독자 응답에서 표({"axes", "situations"}) 를 담은 마지막 JSON 객체."""
-    candidates = [m.group(1) for m in re.finditer(r"```json\s*(\{.*?\})\s*```", text, re.S)]
-    start = text.rfind('{"')
-    if start >= 0:
-        candidates.append(text[start:])
-    for raw in reversed(candidates):
+    # 코드 표시(```json)가 있든 없든, 뒤에서부터 { 자리마다 읽어 표인 첫 객체를 고른다. 마지막 '{"' 만 보면
+    # 표 안쪽의 작은 객체(근거 줄 하나)를 집어 표를 놓친다.
+    decoder = json.JSONDecoder()
+    for start in reversed([m.start() for m in re.finditer(r"\{", text)]):
         try:
-            found = json.JSONDecoder().raw_decode(raw)[0]
+            found = decoder.raw_decode(text[start:])[0]
         except ValueError:
             continue
         if isinstance(found, dict) and "situations" in found:

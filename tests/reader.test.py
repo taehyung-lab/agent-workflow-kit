@@ -45,7 +45,7 @@ FAKE_CODEX = textwrap.dedent("""\
     args = sys.argv[1:]
     task = sys.stdin.read()
     open(os.environ["FAKE_TASK_LOG"], "a").write(" ".join(args) + "\\n" + task + "\\n=====\\n")
-    open(args[args.index("-o") + 1], "w").write("```json\\n" + open(os.environ["FAKE_TABLE"]).read() + "\\n```")
+    open(args[args.index("-o") + 1], "w").write("표:\\n" + open(os.environ["FAKE_TABLE"]).read())  # 코드 표시 없이 끝에 표만
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 7, "output_tokens": 20}}))
 """)
 
@@ -114,6 +114,11 @@ class ReaderTest(unittest.TestCase):
         (self.tmp / "outside.py").write_text("def save(item):\n")
         for ev in cases:
             self.assertIsNotNone(reader.line_problem(self.root, ev), ev)
+
+    def test_table_found_without_code_fence_even_when_it_ends_with_small_objects(self):
+        text = "정리\n" + json.dumps(table(), ensure_ascii=False)
+        self.assertEqual(reader.last_json(text)["situations"][0]["id"], "Q1")
+        self.assertIsNone(reader.last_json('근거 {"rev": "v1", "file": "app.py"}'))
 
     # 표 대조
     def test_forged_fact_is_dropped_and_true_fact_kept(self):
@@ -185,12 +190,13 @@ class ReaderTest(unittest.TestCase):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
         transcript = self.tmp / "rollout.jsonl"
         item = lambda role, kind, text: {"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
-        transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [
+        said = {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": TURN}]}}}
+        transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [  # 실제 Codex 기록의 순서
+            item("user", "input_text", "# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>\n작업 기준\n</INSTRUCTIONS>"),
             item("user", "input_text", "<environment_context>\n  <cwd>/x</cwd>\n</environment_context>"),
-            item("user", "input_text", TURN),
+            item("user", "input_text", TURN), said,
             item("developer", "input_text", "[요구 조사 결과] 훅이 넣은 글"),
-            item("assistant", "output_text", "확인했습니다."),
-            {"type": "event_msg", "payload": {"type": "user_message", "message": TURN}}]) + "\n")
+            item("assistant", "output_text", "확인했습니다.")]) + "\n")
         text = self.hook(prompt="진행", transcript=str(transcript), host="codex")
         self.assertIn("v1 의 save 는 이름만 저장한다 (v1:app.py:2)", text)
         call = (self.tmp / "tasks.txt").read_text()
@@ -201,6 +207,7 @@ class ReaderTest(unittest.TestCase):
         self.assertIn("### 사용자 말 1\n" + TURN + "\n\n### 보낸 글(말 1 뒤, 출처 아님)\n확인했습니다.\n\n### 사용자 말 2\n진행", call)
         self.assertNotIn("훅이 넣은 글", call)
         self.assertNotIn("environment_context", call)
+        self.assertNotIn("AGENTS.md instructions", call)
         runs = list((self.root / "work/ask/reader-runs").glob("*.json"))
         self.assertEqual({k: json.loads(runs[0].read_text())["run"][k] for k in ("tokens", "cached")}, {"tokens": 120, "cached": 7})
 
