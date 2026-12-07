@@ -101,9 +101,12 @@ class ReaderTest(unittest.TestCase):
         return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
 
     # 근거 줄 대조
+    def problem(self, ev):
+        return reader.line_problem(self.root, reader.evidence_line(ev))
+
     def test_line_matches_in_named_revision_and_worktree(self):
-        self.assertIsNone(reader.line_problem(self.root, {"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}))
-        self.assertIsNone(reader.line_problem(self.root, {"rev": "worktree", "file": "app.py", "line": 2, "text": "'date':item.date"}))
+        self.assertIsNone(self.problem({"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}))
+        self.assertIsNone(self.problem({"rev": "worktree", "file": "app.py", "line": 2, "text": "'date':item.date"}))
 
     def test_line_rejects_wrong_text_wrong_line_short_text_and_paths_outside(self):
         cases = [{"rev": "v1", "file": "app.py", "line": 2, "text": "'date': item.date"},  # 지금 판의 글자를 기준 판 근거로 댄 것
@@ -113,12 +116,13 @@ class ReaderTest(unittest.TestCase):
                  {"rev": "v9", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}]
         (self.tmp / "outside.py").write_text("def save(item):\n")
         for ev in cases:
-            self.assertIsNotNone(reader.line_problem(self.root, ev), ev)
+            self.assertIsNotNone(self.problem(ev), ev)
 
     def test_table_found_without_code_fence_even_when_it_ends_with_small_objects(self):
         text = "정리\n" + json.dumps(table(), ensure_ascii=False)
         self.assertEqual(reader.last_json(text)["situations"][0]["id"], "Q1")
-        self.assertIsNone(reader.last_json('근거 {"rev": "v1", "file": "app.py"}'))
+        with self.assertRaises(reader.ReaderFailed):
+            reader.last_json('근거 {"rev": "v1", "file": "app.py"}')
 
     # 표 대조
     def test_forged_fact_is_dropped_and_true_fact_kept(self):
@@ -165,7 +169,8 @@ class ReaderTest(unittest.TestCase):
         saved = json.loads((self.root / "work/ask/reader.json").read_text())
         self.assertEqual(saved["turns"], [TURN])
         runs = list((self.root / "work/ask/reader-runs").glob("*.json"))
-        self.assertEqual(json.loads(runs[0].read_text())["run"]["tokens"], 127)
+        run = json.loads(runs[0].read_text())["run"]
+        self.assertEqual({k: run[k] for k in ("tokens", "cached")}, {"tokens": 127, "cached": 7})  # Codex 와 같은 칸: 전체(캐시 포함)와 캐시 몫
         task = (self.tmp / "tasks.txt").read_text()
         self.assertIn("v1", task.split("## 판 목록")[1])  # 독자가 가리킨 판을 실제 이름으로 옮길 수 있게 태그를 넘긴다
         self.assertIn("## 이전 표\n없음", task)
@@ -210,6 +215,29 @@ class ReaderTest(unittest.TestCase):
         self.assertNotIn("AGENTS.md instructions", call)
         runs = list((self.root / "work/ask/reader-runs").glob("*.json"))
         self.assertEqual({k: json.loads(runs[0].read_text())["run"][k] for k in ("tokens", "cached")}, {"tokens": 120, "cached": 7})
+
+    def test_run_record_has_the_same_fields_for_both_tools(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        shapes = []
+        for host in ("claude", "codex"):
+            shutil.rmtree(self.root / "work", ignore_errors=True)
+            self.hook(host=host)
+            shapes.append(sorted(json.loads(next((self.root / "work/ask/reader-runs").glob("*.json")).read_text())["run"]))
+        self.assertEqual(shapes[0], shapes[1])
+
+    def test_malformed_table_parts(self):
+        broken = table()["facts"][0] | {"fact": "근거가 글자", "evidence": ["app.py:2"]}
+        kept, _, dropped = reader.checked(table(facts=table()["facts"] + [broken]), self.root, [TURN], None)
+        self.assertEqual(len(kept["facts"]), 2)  # 모양이 틀린 근거의 주장만 빠지고 나머지는 남는다
+        self.assertTrue(any("근거가 글자" in d for d in dropped))
+        with self.assertRaises(reader.ReaderFailed):
+            reader.checked(table(situations="Q1"), self.root, [TURN], None)
+
+    def test_unreadable_transcript_is_reported_not_treated_as_a_new_conversation(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        text = self.hook(prompt="진행", transcript=str(self.tmp))  # 폴더라 읽을 수 없다
+        self.assertIn("대화 기록을 읽지 못했다", text)
+        self.assertFalse((self.tmp / "tasks.txt").exists())  # 앞선 말 없이 독자를 돌리지 않는다
 
     def test_hook_reports_failure_without_blocking(self):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))

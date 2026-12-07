@@ -161,30 +161,21 @@ PY
 # Codex 요구 독자 훅: 사용자 전역 Codex 설정($CODEX_HOME/hooks.json, 기본 ~/.codex)의 UserPromptSubmit 에 하나만 둔다.
 # 왜 전역인가: Codex 는 훅 파일 경로마다 신뢰를 받아 두므로, 프로젝트·워크트리마다 두면 새 워크트리마다 확인창이 뜨고
 # 신뢰 전에는 조용히 건너뛴다. 전역 한 곳이면 처음 한 번 신뢰한 뒤 모든 저장소에서 돈다.
-# 명령은 저장소마다 같은 글자다(신뢰가 명령 글자에 묶인다): 세션 폴더의 git 최상위에 키트 독자가 없으면 아무것도 하지 않는다.
-# 전역 훅은 열린 저장소의 파일을 실행하므로, 사용자가 Codex 에서 신뢰한 프로젝트(config.toml 의 trust_level = "trusted",
-# 그 폴더나 그 아래)에서만 돈다. 그래야 독자 파일을 심어 둔 남의 저장소를 열었을 때 그 코드가 말마다 돌지 않는다.
+# 명령은 Codex 설정 폴더에 복사한 입구 파일(wf-ask/codex_hook.py) 하나를 부른다. 신뢰가 명령 글자에 묶이므로 명령은 저장소마다 같고,
+# 입구 파일이 키트 갱신으로 바뀌어도 다시 승인하지 않는다. 입구 파일은 열린 저장소에 키트 독자가 있고 사용자가 Codex 에서 그 저장소를
+# 신뢰했을 때만 독자를 돌린다(독자 파일을 심어 둔 남의 저장소에서 그 코드가 말마다 돌지 않게).
 # Codex 를 쓰지 않는 사용자(설정 폴더 없음)에게는 폴더를 만들지 않는다. 전역 항목은 지우지 않는다: 다른 저장소가 쓰고 있을 수 있다.
 codex_reader_hook() {
   local home="${CODEX_HOME:-$HOME/.codex}"
   [ -d "$home" ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   CODEX_HOOKS="$home/hooks.json" READER_HOOK_SECONDS=$reader_hook_seconds python3 -I - "$1" <<'PY' || fail "Could not read Codex hook settings in $home/hooks.json; fix the JSON, then retry"
-import json, os, sys
+import json, os, shlex, shutil, sys
 mode, path = sys.argv[1], os.environ["CODEX_HOOKS"]
-TRUSTED = """import os, sys, tomllib
-home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
-try:
-    projects = tomllib.load(open(os.path.join(home, "config.toml"), "rb")).get("projects", {})
-except (OSError, ValueError):
-    sys.exit(1)
-root = os.path.realpath(sys.argv[1]) + "/"
-sys.exit(0 if any(isinstance(v, dict) and v.get("trust_level") == "trusted" and root.startswith(os.path.realpath(k).rstrip("/") + "/")
-                  for k, v in projects.items()) else 1)"""
-COMMAND = ('r=$(git rev-parse --show-toplevel 2>/dev/null) && f="$r/.agents/skills/wf-ask/reader.py" && [ -f "$f" ] '
-           "&& command -v python3 >/dev/null 2>&1 && python3 -I -c '" + TRUSTED + "' \"$r\" "
-           '&& python3 -I "$f" hook codex 2>/dev/null; exit 0')
-want = {"type": "command", "command": COMMAND, "timeout": int(os.environ["READER_HOOK_SECONDS"])}
+entry = os.path.join(os.path.dirname(path), "agent-workflow-kit", "codex_hook.py")
+want = {"type": "command", "command": f"python3 -I {shlex.quote(entry)} 2>/dev/null; exit 0",
+        "timeout": int(os.environ["READER_HOOK_SECONDS"])}
+is_kit = lambda h: any(mark in str(h.get("command", "")) for mark in ("wf-ask/reader.py", "agent-workflow-kit/codex_hook.py"))
 raw = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
 data = json.loads(raw) if raw.strip() else {}
 hooks = data.get("hooks", {}) if isinstance(data, dict) else None
@@ -192,13 +183,15 @@ if not isinstance(hooks, dict) or not isinstance(hooks.get("UserPromptSubmit", [
     sys.exit(1)
 if mode == "check":
     sys.exit(0)
+os.makedirs(os.path.dirname(entry), exist_ok=True)
+shutil.copyfile(".agents/skills/wf-ask/codex_hook.py", entry)  # 방금 설치한 키트 판의 입구 파일
 groups = data.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
-ours = [h for g in groups if isinstance(g, dict) for h in g.get("hooks") or [] if "wf-ask/reader.py" in str(h.get("command", ""))]
+ours = [h for g in groups if isinstance(g, dict) for h in g.get("hooks") or [] if is_kit(h)]
 if ours == [want]:
     sys.exit(0)
 for g in groups:  # 예전 키트 독자 항목만 빼고 같은 그룹의 다른 훅은 그대로 둔다
     if isinstance(g, dict) and isinstance(g.get("hooks"), list):
-        g["hooks"] = [h for h in g["hooks"] if "wf-ask/reader.py" not in str(h.get("command", ""))]
+        g["hooks"] = [h for h in g["hooks"] if not is_kit(h)]
 groups[:] = [g for g in groups if not (isinstance(g, dict) and g.get("hooks") == [])]
 groups.append({"hooks": [want]})
 tmp = path + ".kit-tmp"

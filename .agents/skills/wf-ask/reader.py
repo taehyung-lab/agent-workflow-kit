@@ -10,18 +10,15 @@
       사용자 말 훅(UserPromptSubmit). 키트 설치기가 Claude 는 프로젝트 .claude/settings.json 에, Codex 는 사용자 전역
       ~/.codex/hooks.json 에 건다(Codex 는 훅 파일 경로마다 신뢰를 받으므로 워크트리마다 묻지 않게 한 곳에 둔다).
       표준 입력은 훅 JSON. 독자는 그 말을 받은 도구와 같은 도구로 돌린다(Codex 판을 재면 Codex 만 쓰게).
-  python3 .agents/skills/wf-ask/reader.py check <독자 표.json> --turn <사용자 말 파일> [--turn ...]
-      훅이 없는 도구: 직접 띄운 독자의 표를 같은 대조에 넣고, 주 담당자가 쓸 글을 낸다(--turn 순서가 말 번호).
 
-hook 의 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
-→ claude -p 또는 codex exec 읽기 전용(시간 상한) → 출력의 마지막 JSON → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
+처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
+→ claude -p 또는 codex exec 읽기 전용(시간 상한) → 출력의 마지막 JSON → 표 모양 읽기 → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
 → 주 담당자 입력(additionalContext). 어느 단계가 실패해도 세션을 막지 않고 실패 사실을 넣는다(늘 종료 0).
 실행마다 독자 원문·시간·토큰을 work/ask/reader-runs/ 에 남긴다.
 """
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -61,12 +58,12 @@ def message_of(event):
             같은 말이 response_item(role user) 로도 남지만, 그 줄에는 Codex 가 넣은 AGENTS.md 전문·환경 정보도 같은 role 로
             섞여 있어 쓰지 않는다. 보낸 글은 {"type": "response_item", "payload": {"role": "assistant", ...}}.
             훅이 넣은 글은 role developer 라 빠진다."""
-    if not isinstance(event, dict) or event.get("isMeta"):
+    if event.get("isMeta"):
         return None
     if event.get("type") in ("user", "assistant"):
-        return event.get("message") if isinstance(event.get("message"), dict) else None
-    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+        return event.get("message")
+    payload = event.get("payload") or {}
+    item = payload.get("item") or {}
     if event.get("type") == "event_msg" and payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
         return {"role": "user", "content": item.get("content")}
     if event.get("type") == "response_item" and payload.get("role") == "assistant":
@@ -76,18 +73,16 @@ def message_of(event):
 
 def conversation(transcript_path, prompt):
     """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
-    도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다."""
+    도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다.
+    기록을 읽지 못하면 실패다: 앞선 말 없이 조사하면 이미 답한 선택을 다시 묻게 된다. 기록 경로가 없을 때만 첫 말로 본다."""
     turns, sent = [], []
     try:
         lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines() if transcript_path else []
-    except OSError:
-        lines = []
+    except OSError as exc:
+        raise ReaderFailed(f"대화 기록을 읽지 못했다({exc.__class__.__name__})")
     for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        message = message_of(event)
+        event = json_or_none(line)  # 쓰는 중인 마지막 줄은 아직 JSON 이 아닐 수 있다
+        message = message_of(event) if event else None
         if not message or message.get("role") not in ("user", "assistant"):
             continue
         content = message.get("content")
@@ -143,8 +138,14 @@ def reader_task(turns, sent, revision_text, previous):
     return f"{brief}\n\n## 판 목록\n{revision_text}\n\n## 이전 표\n{prior}\n\n## 대화\n" + "\n\n".join(talk) + "\n"
 
 
+def new_run(started):
+    """reader-runs 기록 한 건. 두 도구가 같은 칸을 쓴다: tokens 는 캐시에서 읽은 몫을 포함한 입력+출력, cached 는 그 캐시 몫."""
+    return {"started": started, "seconds": None, "turns": None, "tokens": None, "cached": None,
+            "kept_facts": None, "dropped": [], "error": None}
+
+
 def run_reader(task, root, host="claude", model=None, timeout=READ_SECONDS):
-    """독자를 말을 받은 도구로 읽기 전용 실행하고 (응답 글, 실행 정보)를 낸다."""
+    """독자를 말을 받은 도구로 읽기 전용 실행하고 (응답 글, {turns, tokens, cached})를 낸다."""
     if host == "codex":
         return run_codex_reader(task, root, model, timeout)
     return run_claude_reader(task, root, timeout)
@@ -167,11 +168,10 @@ def run_claude_reader(task, root, timeout):
     except ValueError:
         raise ReaderFailed(f"독자 출력이 JSON 이 아니다(종료 {done.returncode}): {(done.stderr or done.stdout)[-300:]}")
     usage = out.get("usage") or {}
-    run = {"turns": out.get("num_turns"), "ms": out.get("duration_ms"), "cost_usd": out.get("total_cost_usd"),
-           "tokens": sum(v for k, v in usage.items() if k.endswith("tokens") and isinstance(v, int))}
     if out.get("is_error") or out.get("subtype") != "success":
-        raise ReaderFailed(f"독자가 끝내지 못했다({out.get('subtype')}, {run['turns']}차례)")
-    return str(out.get("result") or ""), run
+        raise ReaderFailed(f"독자가 끝내지 못했다({out.get('subtype')}, {out.get('num_turns')}차례)")
+    return str(out.get("result") or ""), {"turns": out.get("num_turns"), "cached": usage.get("cache_read_input_tokens", 0),
+                                          "tokens": sum(v for k, v in usage.items() if k.endswith("tokens") and isinstance(v, int))}
 
 
 def run_codex_reader(task, root, model, timeout):
@@ -189,36 +189,68 @@ def run_codex_reader(task, root, model, timeout):
         except subprocess.TimeoutExpired:
             raise ReaderFailed(f"{timeout}초 안에 끝나지 않아 멈췄다")
         text = reply.read_text(encoding="utf-8", errors="replace") if reply.is_file() else ""
-    usage = [json.loads(line).get("usage") or {} for line in done.stdout.splitlines() if '"turn.completed"' in line]
-    run = {"turns": len(usage), "tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in usage),
-           "cached": sum(u.get("cached_input_tokens", 0) for u in usage)}
     if done.returncode or not text.strip():
         raise ReaderFailed(f"독자가 끝내지 못했다(종료 {done.returncode}): {done.stderr[-300:]}")
-    return text, run
+    usage = [e.get("usage") or {} for e in map(json_or_none, done.stdout.splitlines()) if e and e.get("type") == "turn.completed"]
+    return text, {"turns": len(usage), "tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in usage),
+                  "cached": sum(u.get("cached_input_tokens", 0) for u in usage)}
+
+
+def json_or_none(line):
+    try:
+        found = json.loads(line)
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def last_json(text):
-    """독자 응답에서 표({"axes", "situations"}) 를 담은 마지막 JSON 객체."""
-    # 코드 표시(```json)가 있든 없든, 뒤에서부터 { 자리마다 읽어 표인 첫 객체를 고른다. 마지막 '{"' 만 보면
-    # 표 안쪽의 작은 객체(근거 줄 하나)를 집어 표를 놓친다.
+    """독자 응답에서 표("situations" 칸이 있는 객체)인 마지막 JSON. 도구마다 코드 표시(```json)를 붙이기도 안 붙이기도 하고,
+    표 안에도 작은 객체(근거 줄)가 있으므로 뒤에서부터 { 자리마다 JSON 파서로 읽어 표인 첫 객체를 고른다."""
     decoder = json.JSONDecoder()
-    for start in reversed([m.start() for m in re.finditer(r"\{", text)]):
+    for start in reversed([i for i, ch in enumerate(text) if ch == "{"]):
         try:
             found = decoder.raw_decode(text[start:])[0]
         except ValueError:
             continue
         if isinstance(found, dict) and "situations" in found:
             return found
-    return None
+    raise ReaderFailed("독자 응답에 표 JSON 이 없다")
+
+
+def read_table(found):
+    """독자 표를 한 번 읽어 모양을 정한다: facts·situations 는 객체 배열, 각 evidence 는 근거 줄 객체 배열.
+    axes·not_found 는 객체만 남긴다. facts·situations 배열 자리가 틀리면 표를 쓸 수 없어 실패다. 근거 줄 하나의 모양이 틀리면 그 줄만 모양 문제로 표시해 두고
+    (대조에서 그 주장만 빠진다) 나머지는 쓴다. 이 뒤의 코드는 모양을 다시 검사하지 않는다."""
+    table = json.loads(json.dumps(found))
+    for key in ("facts", "situations"):
+        table[key] = table.get(key) or []
+        if not isinstance(table[key], list) or not all(isinstance(x, dict) for x in table[key]):
+            raise ReaderFailed(f"독자 표의 {key} 는 객체 배열이어야 한다")
+        for item in table[key]:
+            evidence = item.get("evidence") or []
+            item["evidence"] = [evidence_line(ev) for ev in (evidence if isinstance(evidence, list) else [evidence])]
+    axes = table.get("axes") if isinstance(table.get("axes"), dict) else {}
+    table["axes"] = {axis: [e for e in axes.get(axis) or [] if isinstance(e, dict)] for axis in ("states", "commands")}
+    table["not_found"] = [m for m in table.get("not_found") or [] if isinstance(m, dict)]
+    return table
+
+
+def evidence_line(ev):
+    """근거 줄 하나 → {rev, file, line, text}. 판·파일·줄 번호·충분한 글자 가운데 빠진 것이 있으면 problem 을 단다."""
+    if not isinstance(ev, dict):
+        return {"rev": WORKTREE, "file": "", "line": 0, "text": str(ev), "problem": f"근거 줄 형식이 아니다({str(ev)[:40]})"}
+    line = {"rev": str(ev.get("rev") or WORKTREE), "file": str(ev.get("file") or ""), "line": ev.get("line"), "text": str(ev.get("text") or "")}
+    if not line["file"] or not isinstance(line["line"], int) or line["line"] < 1 or len(situations._plain(line["text"])) < situations.MIN_QUOTE:
+        line["problem"] = f"{line['file'] or '(파일 없음)'}: 파일·줄 번호·글자 가운데 빠진 것이 있다"
+    return line
 
 
 def line_problem(root, ev):
-    """근거 줄 하나를 그 판의 그 파일에서 글자로 대조한다(공백 차이만 무시). 맞으면 None, 아니면 사유."""
-    if not isinstance(ev, dict):
-        return "근거 줄 형식이 아니다"
-    rev, rel, text, line = str(ev.get("rev") or WORKTREE), str(ev.get("file") or ""), str(ev.get("text") or ""), ev.get("line")
-    if not rel or not isinstance(line, int) or line < 1 or len(situations._plain(text)) < situations.MIN_QUOTE:
-        return f"{rel or '(파일 없음)'}: 파일·줄 번호·글자 가운데 빠진 것이 있다"
+    """근거 줄 하나(evidence_line 모양)를 그 판의 그 파일에서 글자로 대조한다(공백 차이만 무시). 맞으면 None, 아니면 사유."""
+    if ev.get("problem"):
+        return ev["problem"]
+    rev, rel, text, line = ev["rev"], ev["file"], ev["text"], ev["line"]
     if rev == WORKTREE:
         path = (root / rel).resolve()
         if root.resolve() not in path.parents or not path.is_file():
@@ -236,8 +268,7 @@ def line_problem(root, ev):
 
 
 def cite(ev):
-    rev = str(ev.get("rev") or WORKTREE)
-    return f"{'' if rev == WORKTREE else rev + ':'}{ev.get('file')}:{ev.get('line')}"
+    return f"{'' if ev['rev'] == WORKTREE else ev['rev'] + ':'}{ev['file']}:{ev['line']}"
 
 
 def checked(table, root, turns, previous):
@@ -246,22 +277,19 @@ def checked(table, root, turns, previous):
     - 상황: 맞지 않는 근거 줄은 뺀다. 기준·합의로 확정한 줄은 맞는 근거 줄이 없으면 미정으로 내린다.
       인용(요청·답·기준·합의)은 situations.classify 가 사용자 말·문서와 대조한다.
     - 이전 표가 있으면 그 줄을 줄이거나 근거 없이 바꾸지 않았는지 situations.reader_kept 로 본다.
-    반환: (대조한 표, classify 결과, 뺀 주장 목록). 이전 표를 줄였으면 ReaderFailed."""
-    table = json.loads(json.dumps(table))
-    for key in ("facts", "situations"):
-        if not isinstance(table.get(key) or [], list) or not all(isinstance(x, dict) for x in table.get(key) or []):
-            raise ReaderFailed(f"독자 표의 {key} 는 객체 배열이어야 한다")
+    반환: (대조한 표, classify 결과, 뺀 주장 목록). 표 모양이 틀렸거나 이전 표를 줄였으면 ReaderFailed."""
+    table = read_table(table)
     dropped, facts = [], []
-    for fact in table.get("facts") or []:
-        problems = [p for p in (line_problem(root, ev) for ev in fact.get("evidence") or []) if p]
-        if fact.get("evidence") and not problems:
+    for fact in table["facts"]:
+        problems = [p for p in (line_problem(root, ev) for ev in fact["evidence"]) if p]
+        if fact["evidence"] and not problems:
             facts.append(fact)
         else:
             dropped.append(f"사실 \"{fact.get('fact')}\": {'; '.join(problems) or '근거 줄이 없다'}")
     table["facts"] = facts
-    for item in table.get("situations") or []:
+    for item in table["situations"]:
         kept = []
-        for ev in item.get("evidence") or []:
+        for ev in item["evidence"]:
             problem = line_problem(root, ev)
             if problem:
                 dropped.append(f"{item.get('id')} 근거: {problem}")
@@ -273,18 +301,18 @@ def checked(table, root, turns, previous):
             item["state"] = "미정"
             item.pop("decided_by", None)
             dropped.append(f"{item.get('id')}: {kind}로 정했다는 근거 줄이 대조를 통과하지 못해 미정으로 내렸다")
-    axes = table.get("axes") or {}
-    has_table = any(axes.get(axis) for axis in ("states", "commands"))
+    axes = table["axes"]
+    has_table = any(axes.values())
     if has_table:  # 표에 없는 칸을 가리킨 상황 하나 때문에 표 전체(사실 포함)를 버리지 않는다: 그 상황만 뺀다
-        names = [{e.get("name") for e in axes.get(axis) or [] if isinstance(e, dict)} for axis in ("states", "commands")]
+        names = [{e.get("name") for e in axes[axis]} for axis in ("states", "commands")]
         stray = [i for i in table["situations"] if not (isinstance(i.get("cell"), list) and len(i["cell"]) == 2
                                                        and i["cell"][0] in names[0] and i["cell"][1] in names[1])]
         dropped += [f"{i.get('id')}: 표에 없는 칸 {i.get('cell')} 을 가리켜 뺐다" for i in stray]
         table["situations"] = [i for i in table["situations"] if i not in stray]
-    result = situations.classify(table if has_table else table.get("situations") or [], turns, [root])
+    result = situations.classify(table if has_table else table["situations"], turns, [root])
     dropped += [f"{d['id']}: {d['reason']}" for d in result["demoted"]]
     by_id = {i["id"]: i for i in result["settled"] + result["open"]}
-    table["situations"] = [by_id[i["id"]] for i in table.get("situations") or [] if i.get("id") in by_id]
+    table["situations"] = [by_id[i["id"]] for i in table["situations"] if i.get("id") in by_id]
     if previous:
         shrunk = situations.reader_kept(table, previous, turns, [root])
         if shrunk:
@@ -297,18 +325,18 @@ def brief_for_reply(table, result, dropped, run):
     lines = [f"[요구 조사 결과] 키트 훅이 이 말에 답하기 전에 읽기 전용 독자를 돌렸다({run.get('seconds')}초, {run.get('turns')}차례). "
              "아래 근거 줄은 코드가 실제 파일과 글자로 대조해 통과했다. 표: work/ask/reader.json",
              "", "확인된 사실(사용자에게 묻지 않는다. 답에 쓸 때 근거를 함께 적는다):"]
-    lines += [f"- {f.get('fact')} ({', '.join(cite(ev) for ev in f['evidence'])})" for f in table.get("facts") or []] or ["- 없음"]
+    lines += [f"- {f.get('fact')} ({', '.join(cite(ev) for ev in f['evidence'])})" for f in table["facts"]] or ["- 없음"]
     lines += ["", "정해진 상황(근거가 결과를 골랐다):"]
     for item in result["settled"]:
         by = item.get("decided_by") or {}
-        where = ", ".join(cite(ev) for ev in item.get("evidence") or [])
+        where = ", ".join(cite(ev) for ev in item["evidence"])
         lines.append(f"- {item.get('expect')} → {item.get('chosen')} ({by.get('kind')} \"{by.get('quote')}\"{'; ' + where if where else ''})")
     if not result["settled"]:
         lines.append("- 없음")
     asks = situations.compose(result, table)
     lines += ["", "사용자만 정할 것(질문은 이 목록에서만 낸다. 비었으면 묻지 않고 이어 간다):"]
     lines += [f"{n}. {a}" for n, a in enumerate(asks, 1)] or ["- 없음"]
-    missing = [m for m in table.get("not_found") or [] if isinstance(m, dict)]
+    missing = table["not_found"]
     if missing:
         lines += ["", "찾지 못한 자료:"] + [f"- {m.get('what')} (찾아본 곳: {m.get('searched')})" for m in missing]
     if dropped:
@@ -340,20 +368,17 @@ def hook(host):
         return 0
     root = HERE.parents[2]  # 설치 위치: <프로젝트>/.agents/skills/wf-ask/reader.py
     started = time.time()
-    turns, sent = conversation(event.get("transcript_path"), prompt)
-    previous = previous_table(root, turns)
-    run, raw = {"started": started}, ""
+    run, raw, turns = new_run(started), "", [prompt]
     try:
-        raw, info = run_reader(reader_task(turns, sent, revisions(root), previous), root, host, event.get("model"))
-        run.update(info)
-        table = last_json(raw)
-        if table is None:
-            raise ReaderFailed("독자 응답에 표 JSON 이 없다")
-        table, result, dropped = checked(table, root, turns, previous)
+        turns, sent = conversation(event.get("transcript_path"), prompt)
+        previous = previous_table(root, turns)
+        raw, usage = run_reader(reader_task(turns, sent, revisions(root), previous), root, host, event.get("model"))
+        run.update(usage)
+        table, result, dropped = checked(last_json(raw), root, turns, previous)
         run["seconds"] = round(time.time() - started)
         text = brief_for_reply(table, result, dropped, run)
         save(root, "reader.json", {"turns": turns, "table": table})
-        run.update(kept_facts=len(table.get("facts") or []), dropped=dropped)
+        run.update(kept_facts=len(table["facts"]), dropped=dropped)
     except Exception as exc:  # 독자 표는 모델 출력이라 모양을 다 막을 수 없다: 어떤 오류든 주 담당자에게 실패 사실로 넣는다
         run["seconds"] = round(time.time() - started)
         run["error"] = str(exc)
@@ -366,30 +391,11 @@ def hook(host):
     return 0
 
 
-def check(args):
-    root = Path.cwd().resolve()
-    turns = [Path(p).read_text(encoding="utf-8").strip() for p in args.turn]
-    try:
-        raw = json.loads(Path(args.table).read_text(encoding="utf-8"))
-        previous = previous_table(root, turns)
-        table, result, dropped = checked(raw, root, turns, previous)
-    except (ReaderFailed, ValueError, OSError) as exc:
-        print(failure_note(exc))
-        return 3
-    save(root, "reader.json", {"turns": turns, "table": table})
-    print(brief_for_reply(table, result, dropped, {"seconds": "-", "turns": "-"}))
-    return 0
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("hook").add_argument("host", nargs="?", choices=("claude", "codex"), default="claude")
-    one = sub.add_parser("check")
-    one.add_argument("table")
-    one.add_argument("--turn", action="append", required=True)
-    args = parser.parse_args()
-    return hook(args.host) if args.command == "hook" else check(args)
+    return hook(parser.parse_args().host)
 
 
 if __name__ == "__main__":
