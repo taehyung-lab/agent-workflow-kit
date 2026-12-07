@@ -59,10 +59,11 @@ with tempfile.TemporaryDirectory() as t:
         d = json.loads(path.read_text()) if path.is_file() else {}
         return {ev: [h.get("command", "") for g in gs for h in g.get("hooks", [])] for ev, gs in d.get("hooks", {}).items()}
     hc, hx = kit_hooks(proj / ".claude/settings.json"), kit_hooks(proj / ".codex/hooks.json")
-    check("설치는 승인 관문을 두지 않고, Claude 훅은 세션 시작 정보 훅(wf-context)과 말마다 요구 독자 훅(wf-ask) 하나씩이다"
+    check("설치는 승인 관문을 두지 않고, Claude 훅은 세션 시작 정보 훅(wf-context)과 말마다 요구 독자 훅·쓰기 막기 훅(wf-ask) 하나씩이다"
           "(프로젝트 Codex 설정에는 키트 훅 없음)", not (proj / ".agents/skills/wf-design").exists()
-          and sorted(hc) == ["SessionStart", "UserPromptSubmit"] and len(hc["SessionStart"]) == 1 and len(hc["UserPromptSubmit"]) == 1
+          and sorted(hc) == ["PreToolUse", "SessionStart", "UserPromptSubmit"] and all(len(hc[ev]) == 1 for ev in hc)
           and "wf-context/context.py" in hc["SessionStart"][0] and "wf-ask/reader.py" in hc["UserPromptSubmit"][0]
+          and "wf-ask/reader.py" in hc["PreToolUse"][0] and " gate" in hc["PreToolUse"][0]
           and hx == {} and not (proj / ".codex/hooks.json").exists())
     verifier = proj / ".agents/skills/wf-verify/verify.py"
 

@@ -75,14 +75,17 @@ kit_hooks() {
 import json, os, sys
 mode, present = sys.argv[1], os.environ.get("KIT_HOOK_PRESENT", "").split()
 # 훅 명령: 키트 파일이나 python3 가 없으면 아무것도 내지 않고 0 으로 끝난다(세션을 막지 않는다). Claude Code 는 프로젝트 폴더를 CLAUDE_PROJECT_DIR 로 준다.
-def command(script):
-    return f'p="$CLAUDE_PROJECT_DIR"; f="$p/{script}"; [ -f "$f" ] && command -v python3 >/dev/null 2>&1 && python3 -I "$f" hook 2>/dev/null; exit 0'
-KIT_HOOKS = {  # 칸 → (스크립트, 제한 초, 설치 안내)
-    "SessionStart": (".agents/skills/wf-context/context.py", 10, "Context hook (information only, never blocks)"),
-    "UserPromptSubmit": (".agents/skills/wf-ask/reader.py", int(os.environ["READER_HOOK_SECONDS"]), "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
+def command(script, sub):
+    return f'p="$CLAUDE_PROJECT_DIR"; f="$p/{script}"; [ -f "$f" ] && command -v python3 >/dev/null 2>&1 && python3 -I "$f" {sub} 2>/dev/null; exit 0'
+READER = ".agents/skills/wf-ask/reader.py"
+KIT_HOOKS = {  # 칸 → (스크립트, 하위 명령, 제한 초, 도구 matcher, 설치 안내)
+    "SessionStart": (".agents/skills/wf-context/context.py", "hook", 10, None, "Context hook (information only, never blocks)"),
+    "UserPromptSubmit": (READER, "hook", int(os.environ["READER_HOOK_SECONDS"]), None, "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
+    # 쓰기 막기: 그 말의 조사가 처음 찾은 사용자 결정을 사용자가 보기 전에는 프로젝트 파일 쓰기를 거부한다(reader.py gate 설명)
+    "PreToolUse": (READER, "gate", 10, "Edit|Write|MultiEdit|NotebookEdit", "Write hold (refuses file edits only while the reader's new user-decision questions are unseen)"),
 }
-desired = {event: {"type": "command", "command": command(script), "timeout": seconds}
-           for event, (script, seconds, _) in KIT_HOOKS.items() if script in present}
+desired = {event: {"type": "command", "command": command(script, sub), "timeout": seconds}
+           for event, (script, sub, seconds, _, _) in KIT_HOOKS.items() if script in present}
 def kit_entry(h):
     return isinstance(h, dict) and any(k in str(h.get("command", "")) for k in ("approval-gate.py", "wf-context/context.py", "wf-ask/reader.py"))
 for path in (".claude/settings.json", ".codex/hooks.json"):
@@ -128,7 +131,8 @@ for path in (".claude/settings.json", ".codex/hooks.json"):
             del hooks[event]
     added = [event for event in want if event not in kept]
     for event in added:
-        hooks.setdefault(event, []).append({"hooks": [want[event]]})
+        matcher = KIT_HOOKS[event][3]
+        hooks.setdefault(event, []).append({**({"matcher": matcher} if matcher else {}), "hooks": [want[event]]})
     if hooks:
         data["hooks"] = hooks
     elif "hooks" in data:
@@ -148,7 +152,7 @@ for path in (".claude/settings.json", ".codex/hooks.json"):
     if removed_gate:
         print(f"Removed old approval gate hook entries from {path} (other hooks and settings kept).")
     for event in added:
-        print(f"{KIT_HOOKS[event][2]} registered in {path} {event} (other hooks and settings kept).")
+        print(f"{KIT_HOOKS[event][4]} registered in {path} {event} (other hooks and settings kept).")
     if removed_kit and not added and not removed_gate:
         print(f"Removed kit hook entries from {path} (other hooks and settings kept).")
 PY

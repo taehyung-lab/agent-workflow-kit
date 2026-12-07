@@ -193,6 +193,9 @@ def entries(event, name):
     return [h for g in d.get("hooks", {}).get(event, []) for h in g.get("hooks", []) if name in str(h.get("command", ""))]
 context, reader = entries("SessionStart", "wf-context/context.py"), entries("UserPromptSubmit", "wf-ask/reader.py")
 assert len(context) == n_context and len(reader) == n_reader, (context, reader)
+# 쓰기 막기 훅: 요구 독자 훅과 짝으로, 파일 쓰기 도구에만 건다
+gates = [(g.get("matcher"), h) for g in d.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", []) if "wf-ask/reader.py" in str(h.get("command", ""))]
+assert len(gates) == n_reader and all(m == "Edit|Write|MultiEdit|NotebookEdit" and '"$f" gate' in h["command"] for m, h in gates), gates
 assert all(h.get("timeout") == 10 for h in context) and all(h.get("timeout") == 360 for h in reader)
 assert "approval-gate" not in json.dumps(context + reader)
 hooks = d.get("hooks", {})
@@ -277,7 +280,7 @@ if [ "$r1$r3$r4" = 000 ] && [ -z "$o1$o3" ] \
   ; then ok "hook command: silent exit 0 without python3/git/kit file; information JSON exit 0 otherwise"; else ng "hook command exit/output: $r1$r3$r4 [$o1|$o3]"; fi
 
 # 요구 독자 훅 명령: python3·키트 파일이 없거나 독자 세션 안(재귀 방지 표시)이면 아무것도 내지 않고 0.
-# 독자를 돌리지 못하면(claude 명령 없음) 세션을 막지 않고 실패 사실을 주 담당자 입력으로 넣고 0, 쓰는 곳은 work/ask 뿐이다.
+# 독자를 돌리지 못하면(claude 명령 없음) 세션을 막지 않고 실패 사실을 주 담당자 입력으로 넣고 0, 쓰는 곳은 work/ask 뿐이다(실행 기록·쓰기 막기 목록).
 rcmd=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"] if "wf-ask/reader.py" in h["command"]))' "$t2/.claude/settings.json")
 mkdir -p "$tmp/no-claude"; ln -sf "$(command -v python3)" "$tmp/no-claude/python3"; ln -sf "$(command -v git)" "$tmp/no-claude/git"
 prompt='{"hook_event_name": "UserPromptSubmit", "prompt": "예전 판처럼 해 주세요", "transcript_path": ""}'
@@ -288,7 +291,7 @@ p3=$(cd "$t2" && echo "$prompt" | AGENT_WORKFLOW_KIT_READER=1 CLAUDE_PROJECT_DIR
 p4=$(cd "$t2" && echo "$prompt" | CLAUDE_PROJECT_DIR="$t2" PATH="$tmp/no-claude" /bin/sh -c "$rcmd"); q4=$?
 if [ "$q1$q2$q3$q4" = 0000 ] && [ -z "$p1$p2$p3" ] \
   && printf '%s' "$p4" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; assert d["hookEventName"]=="UserPromptSubmit" and "조사를 끝내지 못했다" in d["additionalContext"] and "claude" in d["additionalContext"]' \
-  && [ "$(snap "$t2" | grep -v './work/ask/reader-runs/')" = "$before" ] && ls "$t2/work/ask/reader-runs/"*.json >/dev/null 2>&1; then ok "reader hook command: silent exit 0 without python3/kit file or inside the reader; failure note exit 0 without claude, writes only work/ask"; else ng "reader hook command exit/output: $q1$q2$q3$q4 [$p1|$p2|$p3|$p4]"; fi
+  && [ "$(snap "$t2" | grep -v './work/ask/')" = "$before" ] && ls "$t2/work/ask/reader-runs/"*.json >/dev/null 2>&1; then ok "reader hook command: silent exit 0 without python3/kit file or inside the reader; failure note exit 0 without claude, writes only work/ask"; else ng "reader hook command exit/output: $q1$q2$q3$q4 [$p1|$p2|$p3|$p4]"; fi
 
 # 훅 설정 파일이 깨졌거나 심링크면 아무것도 쓰기 전에 멈춘다
 t="$tmp/hooks-broken"; mkdir -p "$t/.codex"; printf '{"hooks": ' > "$t/.codex/hooks.json"
@@ -329,7 +332,8 @@ c = json.load(open(sys.argv[1])); x = json.load(open(sys.argv[2]))
 h = c["hooks"]
 assert c["enabledPlugins"] == {"superpowers@claude-plugins-official": False} and c["permissions"] == {"allow": ["Bash(pnpm test)"]}
 assert h["PostToolUse"] == [{"matcher": "^(Edit|Write)$", "hooks": [{"type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/format/edited.mjs\" --hook", "timeout": 60}]}]
-assert h["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]
+assert h["PreToolUse"][0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}
+assert len(h["PreToolUse"]) == 2 and h["PreToolUse"][1]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit" and "wf-ask/reader.py" in h["PreToolUse"][1]["hooks"][0]["command"]
 assert set(h) == {"PostToolUse", "PreToolUse", "SessionStart", "UserPromptSubmit"} and len(h["SessionStart"]) == 1 and "wf-context/context.py" in h["SessionStart"][0]["hooks"][0]["command"]
 assert len(h["UserPromptSubmit"]) == 1 and "wf-ask/reader.py" in h["UserPromptSubmit"][0]["hooks"][0]["command"]
 assert x == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-stop.sh"}]}]}}, x' "$t/.claude/settings.json" "$t/.codex/hooks.json"; }

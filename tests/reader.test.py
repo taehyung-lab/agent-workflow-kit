@@ -30,12 +30,13 @@ FAKE_CLAUDE = textwrap.dedent("""\
     mode = os.environ.get("FAKE_MODE", "ok")
     if mode == "slow":
         time.sleep(30)
+    denials = [{"tool_name": "Bash", "tool_input": {"command": "git -C /x show v1:app.py"}}] if mode == "denied" else []
     if mode == "max-turns":
         print(json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 24}))
         sys.exit(0)
     result = "읽은 내용 정리\\n```json\\n" + open(os.environ["FAKE_TABLE"]).read() + "\\n```"
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 5, "duration_ms": 1200,
-                      "result": result, "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 7}}))
+                      "result": result, "permission_denials": denials, "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 7}}))
 """)
 
 
@@ -68,6 +69,15 @@ def table(**changes):
     }
     base.update(changes)
     return base
+
+
+def open_row(**changes):
+    """사용자만 정할 줄 한 벌(미정)."""
+    row = {"id": "Q2", "cell": ["날짜가 있는 항목", "저장"], "expect": "날짜가 있는 항목을 저장한다", "results": ["날짜도 남김", "날짜를 뺌"],
+           "source": [1], "state": "미정", "evidence": [], "ask": "날짜가 있는 항목을 저장할 때 날짜도 남길까요?",
+           "default": "날짜도 남김", "default_by": "추천: 지금 동작"}
+    row.update(changes)
+    return row
 
 
 class ReaderTest(unittest.TestCase):
@@ -146,16 +156,40 @@ class ReaderTest(unittest.TestCase):
         _, result, _ = reader.checked(table(situations=[bad]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
-    def test_situation_outside_the_axes_is_dropped_without_losing_the_rest(self):
-        stray = table()["situations"][0] | {"id": "Q2", "cell": ["없는 상태", "저장"]}
+    def test_situation_whose_cell_names_a_value_of_an_axis_is_still_passed_on(self):
+        # 실측: 표의 상태 이름은 '권한 있음/없음', 상황의 칸은 '권한 없음'. 칸 이름이 표와 글자로 달라도 사용자 질문은 질문이다
+        stray = open_row(id="Q2", cell=["날짜 없는 항목", "저장"])
         kept, result, dropped = reader.checked(table(situations=table()["situations"] + [stray]), self.root, [TURN], None)
-        self.assertEqual([i["id"] for i in kept["situations"]], ["Q1"])
-        self.assertEqual(len(kept["facts"]), 2)
-        self.assertTrue(any("Q2: 표에 없는 칸" in d for d in dropped))
+        self.assertEqual([i["id"] for i in kept["situations"]], ["Q1", "Q2"])
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
 
-    def test_next_table_may_not_drop_rows_of_the_previous_one(self):
-        with self.assertRaises(reader.ReaderFailed):
-            reader.checked(table(situations=[]), self.root, [TURN, "진행"], table())
+    def test_default_outside_results_drops_only_the_default(self):
+        bad = open_row(default="날짜를 지운다")
+        kept, result, dropped = reader.checked(table(situations=[bad]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
+        self.assertNotIn("default", kept["situations"][0])
+        self.assertTrue(any("Q2" in d and "기본값" in d for d in dropped))
+        self.assertIn(bad["ask"], "\n".join(reader.situations.compose(result, kept)))
+
+    def test_previous_rows_the_next_table_dropped_or_renamed_are_carried_by_code(self):
+        # 실측: 둘째 말의 독자가 이전 상태 이름을 다르게 쓰거나 줄을 빼면 표 전체가 버려져 새 결정이 전달되지 않았다
+        previous = table(situations=table()["situations"] + [open_row()])
+        renamed = table(axes={"states": [{"name": "날짜 있는 항목", "where": "app.py"}], "commands": [{"name": "저장", "where": "app.py:1"}]},
+                        situations=[open_row(id="Q3", ask="저장 실패를 알릴까요?")])
+        kept, result, dropped = reader.checked(renamed, self.root, [TURN, "그리고 실패도요"], previous)
+        self.assertEqual([i["id"] for i in kept["situations"]], ["Q1", "Q2", "Q3"])
+        self.assertEqual(kept["situations"][0]["state"], "확정")
+        self.assertEqual({e["name"] for e in kept["axes"]["states"]}, {"날짜가 있는 항목", "날짜 있는 항목"})
+        self.assertEqual(len(kept["facts"]), 2)
+
+    def test_previous_open_row_is_not_closed_without_a_user_answer(self):
+        previous = table(situations=[open_row()])
+        closed = open_row(state="확정", chosen="날짜도 남김", decided_by={"kind": "기준", "quote": "저장 동작을 v1 처럼"},
+                          observed={"where": "v1:app.py:2", "value": "날짜도 남김"},
+                          evidence=[{"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}])
+        kept, result, dropped = reader.checked(table(situations=[closed]), self.root, [TURN, "진행"], previous)
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
+        self.assertTrue(any("Q2" in d and "이전 표" in d for d in dropped))
 
     # 훅 전체
     def test_hook_injects_only_checked_facts_and_saves_the_table(self):
@@ -226,6 +260,12 @@ class ReaderTest(unittest.TestCase):
             shapes.append(sorted(json.loads(next((self.root / "work/ask/reader-runs").glob("*.json")).read_text())["run"]))
         self.assertEqual(shapes[0], shapes[1])
 
+    def test_refused_reader_commands_are_recorded(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        self.hook(FAKE_MODE="denied")
+        run = json.loads(next((self.root / "work/ask/reader-runs").glob("*.json")).read_text())["run"]
+        self.assertEqual(run["denied"], ["Bash: git -C /x show v1:app.py"])
+
     def test_malformed_table_parts(self):
         broken = table()["facts"][0] | {"fact": "근거가 글자", "evidence": ["app.py:2"]}
         kept, _, dropped = reader.checked(table(facts=table()["facts"] + [broken]), self.root, [TURN], None)
@@ -250,6 +290,45 @@ class ReaderTest(unittest.TestCase):
         problem = self.problem({"rev": f"--output={planted}", "file": "app.py", "line": 2, "text": "return {'name': item.name}"})
         self.assertIsNotNone(problem)
         self.assertEqual(list(self.tmp.glob("planted*")), [])  # 읽기 전용 훅이 파일을 만들지 않는다
+
+    def test_previous_decided_row_reopens_only_with_a_quote_the_user_said(self):
+        reopened = open_row(id="Q1")
+        kept, result, dropped = reader.checked(table(situations=[reopened]), self.root, [TURN, "진행"], table())
+        self.assertEqual([i["id"] for i in result["settled"]], ["Q1"])  # 근거 없이 다시 묻지 않는다
+        with_reason = open_row(id="Q1", reopened_by={"kind": "답", "quote": "날짜도 같이 남겨야 하나 고민돼요"}, source=[2])
+        _, result, _ = reader.checked(table(situations=[with_reason]), self.root, [TURN, "날짜도 같이 남겨야 하나 고민돼요"], table())
+        self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
+
+    # 쓰기 막기: 이번 말에 처음 생긴 "사용자만 정할 것"이 있으면 사용자에게 보이기 전에는 제품 파일을 쓰지 못한다
+    def gate(self, path, tool="Write"):
+        script = self.root / ".agents/skills/wf-ask/reader.py"
+        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"file_path": str(self.root / path)}, "cwd": str(self.root)})
+        done = subprocess.run([sys.executable, "-I", str(script), "gate"], input=event, capture_output=True, text=True,
+                              env=self.env, cwd=self.root, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
+
+    def test_new_user_decision_blocks_product_writes_until_the_user_has_seen_it(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=table()["situations"] + [open_row()]), ensure_ascii=False))
+        self.hook()
+        denied = self.gate("app.py")
+        self.assertEqual(denied["permissionDecision"], "deny")
+        self.assertIn(open_row()["ask"], denied["permissionDecisionReason"])
+        self.assertIsNone(self.gate("work/ask/notes.md"))  # 키트 기록은 제품 파일이 아니다
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": TURN}}) + "\n")
+        self.hook(prompt="진행", transcript=str(transcript))  # 답을 받은 다음 말: 같은 질문이 남아도 이미 보였다
+        self.assertIsNone(self.gate("app.py"))
+
+    def test_no_new_decision_or_failed_reader_does_not_block(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        self.hook()
+        self.assertIsNone(self.gate("app.py"))
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
+        self.hook()
+        self.assertEqual(self.gate("app.py", tool="Edit")["permissionDecision"], "deny")
+        self.hook(FAKE_MODE="max-turns")  # 조사가 실패한 말은 막을 근거가 없다: 앞 말의 질문으로 막지 않는다
+        self.assertIsNone(self.gate("app.py"))
 
     def test_hook_reports_failure_without_blocking(self):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
