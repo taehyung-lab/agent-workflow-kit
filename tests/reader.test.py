@@ -61,8 +61,8 @@ def table(**changes):
         "facts": [{"fact": "v1 의 save 는 이름만 저장한다", "evidence": [{"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}]},
                   {"fact": "지금 save 는 날짜도 저장한다", "evidence": [{"rev": "worktree", "file": "app.py", "line": 2, "text": "'date': item.date"}]}],
         "not_found": [],
-        "axes": {"states": [{"name": "날짜가 있는 항목", "where": "app.py"}], "commands": [{"name": "저장", "where": "app.py:1"}]},
-        "situations": [{"id": "Q1", "cell": ["날짜가 있는 항목", "저장"], "expect": "날짜가 있는 항목을 저장한다",
+        "changes": [{"id": "C1", "what": "save 가 저장하는 칸", "evidence": [{"rev": "worktree", "file": "app.py", "line": 2, "text": "'date': item.date"}]}],
+        "situations": [{"id": "Q1", "change": "C1", "kind": "요청", "expect": "날짜가 있는 항목을 저장한다",
                         "results": ["이름만 저장", "이름과 날짜 저장"], "chosen": "이름만 저장", "source": [1], "state": "확정",
                         "decided_by": {"kind": "기준", "quote": "저장 동작을 v1 처럼"}, "observed": {"where": "v1:app.py:2", "value": "이름만 저장"},
                         "evidence": [{"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}]}],
@@ -73,7 +73,7 @@ def table(**changes):
 
 def open_row(**changes):
     """사용자만 정할 줄 한 벌(미정)."""
-    row = {"id": "Q2", "cell": ["날짜가 있는 항목", "저장"], "expect": "날짜가 있는 항목을 저장한다", "results": ["날짜도 남김", "날짜를 뺌"],
+    row = {"id": "Q2", "change": "C1", "kind": "요청", "expect": "날짜가 있는 항목을 저장한다", "results": ["날짜도 남김", "날짜를 뺌"],
            "source": [1], "state": "미정", "evidence": [], "ask": "날짜가 있는 항목을 저장할 때 날짜도 남길까요?",
            "default": "날짜도 남김", "default_by": "추천: 지금 동작"}
     row.update(changes)
@@ -156,12 +156,29 @@ class ReaderTest(unittest.TestCase):
         _, result, _ = reader.checked(table(situations=[bad]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
-    def test_situation_whose_cell_names_a_value_of_an_axis_is_still_passed_on(self):
-        # 실측: 표의 상태 이름은 '권한 있음/없음', 상황의 칸은 '권한 없음'. 칸 이름이 표와 글자로 달라도 사용자 질문은 질문이다
-        stray = open_row(id="Q2", cell=["날짜 없는 항목", "저장"])
-        kept, result, dropped = reader.checked(table(situations=table()["situations"] + [stray]), self.root, [TURN], None)
-        self.assertEqual([i["id"] for i in kept["situations"]], ["Q1", "Q2"])
-        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
+    def test_rows_outside_what_the_user_named_close_only_by_answer_or_agreement(self):
+        # 같은 모양·사라지는 것·기준에 없음: 사용자가 말하지 않은 범위라 요청 인용·기준 관찰로는 정하지 못한다
+        for kind in ("같은 모양", "사라지는 것", "기준에 없음"):
+            row = table()["situations"][0] | {"kind": kind}
+            _, result, dropped = reader.checked(table(situations=[row]), self.root, [TURN], None)
+            self.assertEqual([i["id"] for i in result["open"]], ["Q1"], kind)
+            self.assertTrue(any(kind in d for d in dropped), kind)
+        _, result, _ = reader.checked(table(), self.root, [TURN], None)  # 요청 갈래는 기준으로 정해진다
+        self.assertEqual([i["id"] for i in result["settled"]], ["Q1"])
+
+    def test_row_without_a_known_kind_is_not_settled(self):
+        row = {k: v for k, v in table()["situations"][0].items() if k != "kind"}
+        _, result, _ = reader.checked(table(situations=[row]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
+
+    def test_general_approval_settles_only_a_question_the_user_was_shown(self):
+        previous = table(situations=[open_row()])
+        approved = open_row(state="확정", chosen="날짜도 남김", decided_by={"kind": "답", "quote": "진행해주세요"}, source=[2])
+        turns = [TURN, "진행해주세요"]
+        _, result, dropped = reader.checked(table(situations=[approved]), self.root, turns, previous, ["바로 고쳤습니다.", ""])
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])  # 질문을 보이지 않았다: 진행은 그 줄을 정하지 않는다
+        _, result, _ = reader.checked(table(situations=[approved]), self.root, turns, previous, [f"정해 주세요: {open_row()['ask']}", ""])
+        self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
 
     def test_default_outside_results_drops_only_the_default(self):
         bad = open_row(default="날짜를 지운다")
@@ -171,15 +188,14 @@ class ReaderTest(unittest.TestCase):
         self.assertTrue(any("Q2" in d and "기본값" in d for d in dropped))
         self.assertIn(bad["ask"], "\n".join(reader.situations.compose(result, kept)))
 
-    def test_previous_rows_the_next_table_dropped_or_renamed_are_carried_by_code(self):
+    def test_previous_rows_the_next_table_dropped_are_carried_by_code(self):
         # 실측: 둘째 말의 독자가 이전 상태 이름을 다르게 쓰거나 줄을 빼면 표 전체가 버려져 새 결정이 전달되지 않았다
         previous = table(situations=table()["situations"] + [open_row()])
-        renamed = table(axes={"states": [{"name": "날짜 있는 항목", "where": "app.py"}], "commands": [{"name": "저장", "where": "app.py:1"}]},
-                        situations=[open_row(id="Q3", ask="저장 실패를 알릴까요?")])
+        renamed = table(changes=[], situations=[open_row(id="Q3", ask="저장 실패를 알릴까요?")])
         kept, result, dropped = reader.checked(renamed, self.root, [TURN, "그리고 실패도요"], previous)
         self.assertEqual([i["id"] for i in kept["situations"]], ["Q1", "Q2", "Q3"])
         self.assertEqual(kept["situations"][0]["state"], "확정")
-        self.assertEqual({e["name"] for e in kept["axes"]["states"]}, {"날짜가 있는 항목", "날짜 있는 항목"})
+        self.assertEqual([c["id"] for c in kept["changes"]], ["C1"])
         self.assertEqual(len(kept["facts"]), 2)
 
     def test_previous_open_row_is_not_closed_without_a_user_answer(self):
@@ -302,7 +318,8 @@ class ReaderTest(unittest.TestCase):
     # 쓰기 막기: 이번 말에 처음 생긴 "사용자만 정할 것"이 있으면 사용자에게 보이기 전에는 제품 파일을 쓰지 못한다
     def gate(self, path, tool="Write"):
         script = self.root / ".agents/skills/wf-ask/reader.py"
-        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"file_path": str(self.root / path)}, "cwd": str(self.root)})
+        tool_input = {"command": path} if tool == "Bash" else {"file_path": str(self.root / path)}
+        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input, "cwd": str(self.root)})
         done = subprocess.run([sys.executable, "-I", str(script), "gate"], input=event, capture_output=True, text=True,
                               env=self.env, cwd=self.root, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -315,6 +332,8 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(denied["permissionDecision"], "deny")
         self.assertIn(open_row()["ask"], denied["permissionDecisionReason"])
         self.assertIsNone(self.gate("work/ask/notes.md"))  # 키트 기록은 제품 파일이 아니다
+        # 셸 명령은 쓰는지 글자로 가를 수 없다(실측: sed -i·cat >·python 으로 고쳤다): 그 말 안에서는 셸을 막고 Read·Grep 으로 읽는다
+        self.assertEqual(self.gate("sed -i '' s/a/b/ app.py", tool="Bash")["permissionDecision"], "deny")
         transcript = self.tmp / "t.jsonl"
         transcript.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": TURN}}) + "\n")
         self.hook(prompt="진행", transcript=str(transcript))  # 답을 받은 다음 말: 같은 질문이 남아도 이미 보였다

@@ -82,7 +82,7 @@ KIT_HOOKS = {  # 칸 → (스크립트, 하위 명령, 제한 초, 도구 matche
     "SessionStart": (".agents/skills/wf-context/context.py", "hook", 10, None, "Context hook (information only, never blocks)"),
     "UserPromptSubmit": (READER, "hook", int(os.environ["READER_HOOK_SECONDS"]), None, "Reader hook (read-only requirement reading before each reply, up to 300s, never blocks)"),
     # 쓰기 막기: 그 말의 조사가 처음 찾은 사용자 결정을 사용자가 보기 전에는 프로젝트 파일 쓰기를 거부한다(reader.py gate 설명)
-    "PreToolUse": (READER, "gate", 10, "Edit|Write|MultiEdit|NotebookEdit", "Write hold (refuses file edits only while the reader's new user-decision questions are unseen)"),
+    "PreToolUse": (READER, "gate", 10, "Edit|Write|MultiEdit|NotebookEdit|Bash", "Write hold (refuses file edits and shell commands only while the reader's new user-decision questions are unseen)"),
 }
 desired = {event: {"type": "command", "command": command(script, sub), "timeout": seconds}
            for event, (script, sub, seconds, _, _) in KIT_HOOKS.items() if script in present}

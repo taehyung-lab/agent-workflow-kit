@@ -195,7 +195,7 @@ context, reader = entries("SessionStart", "wf-context/context.py"), entries("Use
 assert len(context) == n_context and len(reader) == n_reader, (context, reader)
 # 쓰기 막기 훅: 요구 독자 훅과 짝으로, 파일 쓰기 도구에만 건다
 gates = [(g.get("matcher"), h) for g in d.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", []) if "wf-ask/reader.py" in str(h.get("command", ""))]
-assert len(gates) == n_reader and all(m == "Edit|Write|MultiEdit|NotebookEdit" and '"$f" gate' in h["command"] for m, h in gates), gates
+assert len(gates) == n_reader and all(m == "Edit|Write|MultiEdit|NotebookEdit|Bash" and '"$f" gate' in h["command"] for m, h in gates), gates
 assert all(h.get("timeout") == 10 for h in context) and all(h.get("timeout") == 360 for h in reader)
 assert "approval-gate" not in json.dumps(context + reader)
 hooks = d.get("hooks", {})
@@ -333,7 +333,7 @@ h = c["hooks"]
 assert c["enabledPlugins"] == {"superpowers@claude-plugins-official": False} and c["permissions"] == {"allow": ["Bash(pnpm test)"]}
 assert h["PostToolUse"] == [{"matcher": "^(Edit|Write)$", "hooks": [{"type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/format/edited.mjs\" --hook", "timeout": 60}]}]
 assert h["PreToolUse"][0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}
-assert len(h["PreToolUse"]) == 2 and h["PreToolUse"][1]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit" and "wf-ask/reader.py" in h["PreToolUse"][1]["hooks"][0]["command"]
+assert len(h["PreToolUse"]) == 2 and h["PreToolUse"][1]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash" and "wf-ask/reader.py" in h["PreToolUse"][1]["hooks"][0]["command"]
 assert set(h) == {"PostToolUse", "PreToolUse", "SessionStart", "UserPromptSubmit"} and len(h["SessionStart"]) == 1 and "wf-context/context.py" in h["SessionStart"][0]["hooks"][0]["command"]
 assert len(h["UserPromptSubmit"]) == 1 and "wf-ask/reader.py" in h["UserPromptSubmit"][0]["hooks"][0]["command"]
 assert x == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-stop.sh"}]}]}}, x' "$t/.claude/settings.json" "$t/.codex/hooks.json"; }
