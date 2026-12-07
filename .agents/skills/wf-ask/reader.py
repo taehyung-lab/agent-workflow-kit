@@ -7,8 +7,8 @@
 근거 대조는 모델이 아니라 이 코드가 한다.
 
   python3 .agents/skills/wf-ask/reader.py hook [claude|codex]
-      사용자 말 훅(UserPromptSubmit). 키트 설치기가 Claude 는 프로젝트 .claude/settings.json 에, Codex 는 사용자 전역
-      ~/.codex/hooks.json 에 건다(Codex 는 훅 파일 경로마다 신뢰를 받으므로 워크트리마다 묻지 않게 한 곳에 둔다).
+      사용자 말 훅(UserPromptSubmit). 키트 설치기가 Claude 는 프로젝트 .claude/settings.json 에 건다. Codex 는 사용자 전역
+      hooks.json 의 항목이 입구 파일(codex_hook.py)을 부르고, 입구 파일이 신뢰한 저장소에서만 이 명령을 실행한다.
       표준 입력은 훅 JSON. 독자는 그 말을 받은 도구와 같은 도구로 돌린다(Codex 판을 재면 Codex 만 쓰게).
 
 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
@@ -74,10 +74,13 @@ def message_of(event):
 def conversation(transcript_path, prompt):
     """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
     도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다.
-    기록을 읽지 못하면 실패다: 앞선 말 없이 조사하면 이미 답한 선택을 다시 묻게 된다. 기록 경로가 없을 때만 첫 말로 본다."""
+    기록이 없으면(경로가 비었거나 파일이 아직 없다) 첫 말이다. 있는데 읽지 못하면 실패다: 앞선 말 없이 조사하면 이미 답한 선택을
+    다시 묻게 된다."""
     turns, sent = [], []
     try:
         lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines() if transcript_path else []
+    except FileNotFoundError:
+        lines = []
     except OSError as exc:
         raise ReaderFailed(f"대화 기록을 읽지 못했다({exc.__class__.__name__})")
     for line in lines:
@@ -219,37 +222,38 @@ def last_json(text):
 
 
 def read_table(found):
-    """독자 표를 한 번 읽어 모양을 정한다: facts·situations 는 객체 배열, 각 evidence 는 근거 줄 객체 배열.
-    axes·not_found 는 객체만 남긴다. facts·situations 배열 자리가 틀리면 표를 쓸 수 없어 실패다. 근거 줄 하나의 모양이 틀리면 그 줄만 모양 문제로 표시해 두고
-    (대조에서 그 주장만 빠진다) 나머지는 쓴다. 이 뒤의 코드는 모양을 다시 검사하지 않는다."""
-    table = json.loads(json.dumps(found))
+    """독자 표를 한 번 읽어 모양을 정하고 (표, 뺀 근거 줄 사유)를 낸다: facts·situations 는 객체 배열, 각 evidence 는
+    {rev, file, line, text} 배열, axes·not_found 는 객체만. facts·situations 배열 자리가 틀리면 표를 쓸 수 없어 실패다.
+    모양이 틀린 근거 줄은 여기서 빼고 사유를 남긴다(근거가 비면 그 사실은 대조에서 빠진다). 이 뒤의 코드는 모양을 다시 검사하지 않는다."""
+    table, dropped = json.loads(json.dumps(found)), []
     for key in ("facts", "situations"):
         table[key] = table.get(key) or []
         if not isinstance(table[key], list) or not all(isinstance(x, dict) for x in table[key]):
             raise ReaderFailed(f"독자 표의 {key} 는 객체 배열이어야 한다")
         for item in table[key]:
             evidence = item.get("evidence") or []
-            item["evidence"] = [evidence_line(ev) for ev in (evidence if isinstance(evidence, list) else [evidence])]
+            lines = [(ev, evidence_line(ev)) for ev in (evidence if isinstance(evidence, list) else [evidence])]
+            item["evidence"] = [line for _, line in lines if line]
+            name = item.get("fact") or item.get("id")
+            dropped += [f"{name} 근거 {str(ev)[:60]}: 판·파일·줄 번호·충분한 글자 가운데 빠진 것이 있다" for ev, line in lines if not line]
     axes = table.get("axes") if isinstance(table.get("axes"), dict) else {}
     table["axes"] = {axis: [e for e in axes.get(axis) or [] if isinstance(e, dict)] for axis in ("states", "commands")}
     table["not_found"] = [m for m in table.get("not_found") or [] if isinstance(m, dict)]
-    return table
+    return table, dropped
 
 
 def evidence_line(ev):
-    """근거 줄 하나 → {rev, file, line, text}. 판·파일·줄 번호·충분한 글자 가운데 빠진 것이 있으면 problem 을 단다."""
+    """근거 줄 하나 → {rev, file, line, text}. 판·파일·줄 번호·충분한 글자 가운데 빠진 것이 있으면 None."""
     if not isinstance(ev, dict):
-        return {"rev": WORKTREE, "file": "", "line": 0, "text": str(ev), "problem": f"근거 줄 형식이 아니다({str(ev)[:40]})"}
+        return None
     line = {"rev": str(ev.get("rev") or WORKTREE), "file": str(ev.get("file") or ""), "line": ev.get("line"), "text": str(ev.get("text") or "")}
     if not line["file"] or not isinstance(line["line"], int) or line["line"] < 1 or len(situations._plain(line["text"])) < situations.MIN_QUOTE:
-        line["problem"] = f"{line['file'] or '(파일 없음)'}: 파일·줄 번호·글자 가운데 빠진 것이 있다"
+        return None
     return line
 
 
 def line_problem(root, ev):
     """근거 줄 하나(evidence_line 모양)를 그 판의 그 파일에서 글자로 대조한다(공백 차이만 무시). 맞으면 None, 아니면 사유."""
-    if ev.get("problem"):
-        return ev["problem"]
     rev, rel, text, line = ev["rev"], ev["file"], ev["text"], ev["line"]
     if rev == WORKTREE:
         path = (root / rel).resolve()
@@ -257,7 +261,7 @@ def line_problem(root, ev):
             return f"{rel} 가 작업 트리에 없다"
         body = path.read_text(encoding="utf-8", errors="replace")
     else:
-        shown = git(root, "show", f"{rev}:{rel}")
+        shown = git(root, "show", "--end-of-options", f"{rev}:{rel}")  # 독자가 댄 판 이름을 옵션(--output= 등)으로 읽지 않게
         if shown.returncode:
             return f"{rev}:{rel} 를 읽지 못했다"
         body = shown.stdout
@@ -278,8 +282,8 @@ def checked(table, root, turns, previous):
       인용(요청·답·기준·합의)은 situations.classify 가 사용자 말·문서와 대조한다.
     - 이전 표가 있으면 그 줄을 줄이거나 근거 없이 바꾸지 않았는지 situations.reader_kept 로 본다.
     반환: (대조한 표, classify 결과, 뺀 주장 목록). 표 모양이 틀렸거나 이전 표를 줄였으면 ReaderFailed."""
-    table = read_table(table)
-    dropped, facts = [], []
+    table, dropped = read_table(table)
+    facts = []
     for fact in table["facts"]:
         problems = [p for p in (line_problem(root, ev) for ev in fact["evidence"]) if p]
         if fact["evidence"] and not problems:

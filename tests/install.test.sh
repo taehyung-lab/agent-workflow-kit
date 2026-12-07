@@ -247,6 +247,23 @@ printf '[projects."%s"]\ntrust_level = "trusted"\n' "$tmp/planted" > "$CODEX_HOM
 trusted=$(cd "$tmp/planted" && echo '{}' | sh -c "$xcmd")
 if [ -z "$untrusted" ] && [ "$trusted" = RAN ]; then ok "Codex reader hook runs a repository's reader only in a project trusted in Codex"
 else ng "Codex reader hook runs a repository's reader only in a project trusted in Codex ($untrusted/$trusted)"; fi
+# 신뢰한 저장소의 새 워크트리에서도 돈다(Codex 는 워크트리를 원래 저장소의 신뢰로 본다)
+git -C "$tmp/planted" add -A && git -C "$tmp/planted" -c user.name=t -c user.email=t@t commit -qm planted && git -C "$tmp/planted" worktree add -q "$tmp/planted-wt"
+in_worktree=$(cd "$tmp/planted-wt" && echo '{}' | sh -c "$xcmd")
+if [ "$in_worktree" = RAN ]; then ok "Codex reader hook runs in a new worktree of a trusted repository"
+else ng "Codex reader hook runs in a new worktree of a trusted repository ($in_worktree)"; fi
+# 전역 hooks.json 이 dotfile 관리용 심링크면 링크를 지키고 대상 파일에 쓴다
+rm -rf "$CODEX_HOME"; mkdir -p "$CODEX_HOME" "$tmp/dotfiles"; echo '{}' > "$tmp/dotfiles/hooks.json"; ln -s "$tmp/dotfiles/hooks.json" "$CODEX_HOME/hooks.json"
+if install --update "$t" && [ -L "$CODEX_HOME/hooks.json" ] && grep -q codex_hook.py "$tmp/dotfiles/hooks.json"; then ok "Codex reader hook keeps a symlinked global hooks.json and writes its target"
+else ng "Codex reader hook keeps a symlinked global hooks.json and writes its target"; cat "$tmp/err"; fi
+# python3 에 tomllib(3.11+)이 없으면 입구 파일이 조용히 돌지 않으므로 걸지 않고 알린다
+rm -rf "$CODEX_HOME"; mkdir -p "$CODEX_HOME" "$tmp/oldpy"; real_py=$(command -v python3)
+printf '#!/bin/sh
+case "$*" in *"import tomllib"*) exit 1;; esac
+exec %s "$@"
+' "$real_py" > "$tmp/oldpy/python3"; chmod +x "$tmp/oldpy/python3"
+if PATH="$tmp/oldpy:$PATH" install --update "$t" && [ ! -e "$CODEX_HOME/hooks.json" ] && grep -q 'Python 3.11' "$tmp/out"; then ok "Codex reader hook is not registered when python3 lacks tomllib, and says so"
+else ng "Codex reader hook is not registered when python3 lacks tomllib, and says so"; cat "$tmp/out" "$tmp/err"; fi
 rm -rf "$CODEX_HOME"
 
 # 훅 명령: python3·git 이 없거나 키트 파일이 없어도 아무것도 내지 않고 0. 있으면 정보 JSON 을 내고 0(git 저장소가 아니어도)

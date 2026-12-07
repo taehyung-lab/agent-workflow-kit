@@ -159,8 +159,8 @@ PY
 }
 
 # Codex 요구 독자 훅: 사용자 전역 Codex 설정($CODEX_HOME/hooks.json, 기본 ~/.codex)의 UserPromptSubmit 에 하나만 둔다.
-# 왜 전역인가: Codex 는 훅 파일 경로마다 신뢰를 받아 두므로, 프로젝트·워크트리마다 두면 새 워크트리마다 확인창이 뜨고
-# 신뢰 전에는 조용히 건너뛴다. 전역 한 곳이면 처음 한 번 신뢰한 뒤 모든 저장소에서 돈다.
+# 왜 전역인가: Codex 는 신뢰를 (훅 파일 경로, 순번, 명령 내용)마다 받아 두므로, 프로젝트·워크트리마다 두면 새 워크트리마다
+# 확인창이 뜨고 신뢰 전에는 조용히 건너뛴다. 전역 한 곳이면 처음 한 번 신뢰한 뒤 모든 저장소에서 돈다.
 # 명령은 Codex 설정 폴더에 복사한 입구 파일(wf-ask/codex_hook.py) 하나를 부른다. 신뢰가 명령 글자에 묶이므로 명령은 저장소마다 같고,
 # 입구 파일이 키트 갱신으로 바뀌어도 다시 승인하지 않는다. 입구 파일은 열린 저장소에 키트 독자가 있고 사용자가 Codex 에서 그 저장소를
 # 신뢰했을 때만 독자를 돌린다(독자 파일을 심어 둔 남의 저장소에서 그 코드가 말마다 돌지 않게).
@@ -169,10 +169,15 @@ codex_reader_hook() {
   local home="${CODEX_HOME:-$HOME/.codex}"
   [ -d "$home" ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
+  if ! python3 -I -c 'import tomllib' 2>/dev/null; then  # 입구 파일이 Codex 신뢰 설정을 읽는다. 없으면 훅이 조용히 아무것도 안 하게 된다
+    [ "$1" = apply ] && printf '%s\n' 'Codex reader hook not registered: it needs Python 3.11 or newer as python3 (tomllib).'
+    return 0
+  fi
   CODEX_HOOKS="$home/hooks.json" READER_HOOK_SECONDS=$reader_hook_seconds python3 -I - "$1" <<'PY' || fail "Could not read Codex hook settings in $home/hooks.json; fix the JSON, then retry"
 import json, os, shlex, shutil, sys
-mode, path = sys.argv[1], os.environ["CODEX_HOOKS"]
-entry = os.path.join(os.path.dirname(path), "agent-workflow-kit", "codex_hook.py")
+mode, link = sys.argv[1], os.environ["CODEX_HOOKS"]
+entry = os.path.join(os.path.dirname(link), "agent-workflow-kit", "codex_hook.py")
+path = os.path.realpath(link)  # dotfile 관리로 심링크면 링크를 지키고 대상 파일에 쓴다
 want = {"type": "command", "command": f"python3 -I {shlex.quote(entry)} 2>/dev/null; exit 0",
         "timeout": int(os.environ["READER_HOOK_SECONDS"])}
 is_kit = lambda h: any(mark in str(h.get("command", "")) for mark in ("wf-ask/reader.py", "agent-workflow-kit/codex_hook.py"))

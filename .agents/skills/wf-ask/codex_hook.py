@@ -29,10 +29,13 @@ def trusted(root):
 
 
 def main():
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    root = top.stdout.strip()
+    # 워크트리는 원래 저장소(공용 .git 폴더의 상위)를 신뢰했으면 같은 저장소로 본다: 워크트리마다 신뢰를 따로 받지 않게
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    if top.returncode:
+        return 0
+    root, common = top.stdout.splitlines()[:2]
     reader = os.path.join(root, READER)
-    if top.returncode or not os.path.isfile(reader) or not trusted(root):
+    if not os.path.isfile(reader) or not (trusted(root) or trusted(os.path.dirname(common))):
         return 0
     subprocess.run([sys.executable, "-I", reader, "hook", "codex"], stdin=sys.stdin, stderr=subprocess.DEVNULL)
     return 0

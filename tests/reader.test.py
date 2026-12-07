@@ -102,7 +102,8 @@ class ReaderTest(unittest.TestCase):
 
     # 근거 줄 대조
     def problem(self, ev):
-        return reader.line_problem(self.root, reader.evidence_line(ev))
+        line = reader.evidence_line(ev)
+        return "모양이 틀린 근거 줄" if line is None else reader.line_problem(self.root, line)
 
     def test_line_matches_in_named_revision_and_worktree(self):
         self.assertIsNone(self.problem({"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}))
@@ -238,6 +239,17 @@ class ReaderTest(unittest.TestCase):
         text = self.hook(prompt="진행", transcript=str(self.tmp))  # 폴더라 읽을 수 없다
         self.assertIn("대화 기록을 읽지 못했다", text)
         self.assertFalse((self.tmp / "tasks.txt").exists())  # 앞선 말 없이 독자를 돌리지 않는다
+
+    def test_missing_transcript_file_is_the_first_turn(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
+        text = self.hook(transcript=str(self.tmp / "not-yet.jsonl"))  # 첫 말에는 기록 파일이 아직 없을 수 있다
+        self.assertIn("v1 의 save 는 이름만 저장한다", text)
+
+    def test_revision_that_looks_like_an_option_is_not_passed_to_git(self):
+        planted = self.tmp / "planted"
+        problem = self.problem({"rev": f"--output={planted}", "file": "app.py", "line": 2, "text": "return {'name': item.name}"})
+        self.assertIsNotNone(problem)
+        self.assertEqual(list(self.tmp.glob("planted*")), [])  # 읽기 전용 훅이 파일을 만들지 않는다
 
     def test_hook_reports_failure_without_blocking(self):
         (self.tmp / "table.json").write_text(json.dumps(table(), ensure_ascii=False))
