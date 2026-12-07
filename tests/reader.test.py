@@ -102,13 +102,14 @@ class ReaderTest(unittest.TestCase):
                     "FAKE_TABLE": str(self.tmp / "table.json")}
         self.env.pop(reader.GUARD, None)
 
-    def hook(self, prompt=TURN, transcript="", host="claude", **env):
+    def hook(self, prompt=TURN, transcript="", host="claude", session="s1", **env):
         script = self.root / ".agents/skills/wf-ask/reader.py"
-        event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "transcript_path": transcript, "model": "m-host"})
+        event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "transcript_path": transcript, "model": "m-host",
+                            "session_id": session})
         done = subprocess.run([sys.executable, "-I", str(script), "hook", host], input=event, capture_output=True, text=True,
                               env={**self.env, **env}, cwd=self.root, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout.strip() else None
 
     # 근거 줄 대조
     def problem(self, ev):
@@ -179,6 +180,29 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([i["id"] for i in result["open"]], ["Q2"])  # 질문을 보이지 않았다: 진행은 그 줄을 정하지 않는다
         _, result, _ = reader.checked(table(situations=[approved]), self.root, turns, previous, [f"정해 주세요: {open_row()['ask']}", ""])
         self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
+
+    def test_answer_counts_only_after_the_user_received_the_question(self):
+        # 이름만 '답'인 요청 인용: 질문을 보내기 전 첫 말로 요청 밖 결정을 닫지 못한다
+        named = open_row(kind="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": TURN})
+        _, result, dropped = reader.checked(table(situations=[named]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
+        self.assertTrue(any("Q2" in d and "같은 모양" in d for d in dropped))
+        # 같은 줄이 요청 갈래면 그 요청 인용으로 정해진다(실측: Codex 독자가 첫 말의 요청 인용을 '답'이라 적었다)
+        _, result, _ = reader.checked(table(situations=[named | {"kind": "요청"}]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
+        self.assertEqual(result["settled"][0]["decided_by"]["kind"], "요청")
+        # 앞 말이 미정으로 남긴 줄에 이번 말이 결과를 직접 말했다: 보낸 글이 질문을 다른 말로 옮겼어도 답이다
+        answer = "날짜는 빼 주세요"
+        said = open_row(kind="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": answer}, source=[2])
+        _, result, _ = reader.checked(table(situations=[said]), self.root, [TURN, answer],
+                                      table(situations=[open_row(kind="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
+        self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
+
+    def test_general_approval_chooses_only_the_default_it_was_shown(self):
+        previous = table(situations=[open_row()])
+        other = open_row(state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": "진행해주세요"}, source=[2])
+        _, result, _ = reader.checked(table(situations=[other]), self.root, [TURN, "진행해주세요"], previous, [open_row()["ask"], ""])
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])  # 기본값은 '날짜도 남김'이었다
 
     def test_default_outside_results_drops_only_the_default(self):
         bad = open_row(default="날짜를 지운다")
@@ -316,12 +340,13 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
     # 쓰기 막기: 이번 말에 처음 생긴 "사용자만 정할 것"이 있으면 사용자에게 보이기 전에는 제품 파일을 쓰지 못한다
-    def gate(self, path, tool="Write"):
+    def gate(self, path, tool="Write", session="s1", **env):
         script = self.root / ".agents/skills/wf-ask/reader.py"
-        tool_input = {"command": path} if tool == "Bash" else {"file_path": str(self.root / path)}
-        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input, "cwd": str(self.root)})
+        tool_input = {"command": path} if tool == "Bash" else {"file_path": path if path.startswith("/") else str(self.root / path)}
+        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input, "cwd": str(self.root),
+                            "session_id": session})
         done = subprocess.run([sys.executable, "-I", str(script), "gate"], input=event, capture_output=True, text=True,
-                              env=self.env, cwd=self.root, timeout=30)
+                              env={**self.env, **env}, cwd=self.root, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
@@ -347,6 +372,29 @@ class ReaderTest(unittest.TestCase):
         self.hook()
         self.assertEqual(self.gate("app.py", tool="Edit")["permissionDecision"], "deny")
         self.hook(FAKE_MODE="max-turns")  # 조사가 실패한 말은 막을 근거가 없다: 앞 말의 질문으로 막지 않는다
+        self.assertIsNone(self.gate("app.py"))
+
+    def test_question_already_in_a_sent_reply_does_not_block_again(self):
+        # 앞선 표와 연결이 끊겨도(슬래시 명령·대화 압축) 보낸 글에 질문이 그대로 있으면 사용자는 이미 받았다
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in (
+            {"type": "user", "message": {"role": "user", "content": TURN}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "정해 주세요: " + open_row()["ask"]}]}})) + "\n")
+        (self.root / "work/ask/reader.json").unlink(missing_ok=True)
+        self.hook(prompt="날짜도 남겨 주세요", transcript=str(transcript))
+        self.assertIsNone(self.gate("app.py"))
+
+    def test_hold_belongs_to_this_session_and_this_turn(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
+        self.hook()
+        self.assertIsNone(self.gate("app.py", session="other"))  # 같은 저장소의 다른 세션은 막지 않는다
+        self.assertIsNone(self.gate("/tmp/outside.txt"))  # 저장소 밖
+        self.assertIsNone(self.gate("app.py", AGENT_WORKFLOW_KIT_READER="1"))  # 독자 세션 안
+        self.assertIsNone(self.hook(prompt=""))  # 글 없는 말(이미지만 등)도 앞 말의 보류를 지운다
+        self.assertIsNone(self.gate("app.py"))
+        self.hook()
+        (self.root / "work/ask/gate.json").write_text("깨짐")
         self.assertIsNone(self.gate("app.py"))
 
     def test_hook_reports_failure_without_blocking(self):
