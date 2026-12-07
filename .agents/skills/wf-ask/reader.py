@@ -10,10 +10,16 @@
       사용자 말 훅(UserPromptSubmit). 키트 설치기가 Claude 는 프로젝트 .claude/settings.json 에 건다. Codex 는 사용자 전역
       hooks.json 의 항목이 입구 파일(codex_hook.py)을 부르고, 입구 파일이 신뢰한 저장소에서만 이 명령을 실행한다.
       표준 입력은 훅 JSON. 독자는 그 말을 받은 도구와 같은 도구로 돌린다(Codex 판을 재면 Codex 만 쓰게).
+  python3 .agents/skills/wf-ask/reader.py gate
+      쓰기 훅(Claude PreToolUse, Edit·Write·MultiEdit·NotebookEdit·Bash). 이번 말의 조사가 처음 찾은 "사용자만 정할 것"이 있으면
+      사용자가 그 질문을 보기 전이므로 프로젝트 파일 쓰기와 셸 명령을 거부한다(work/ 아래 키트 기록은 쓴다). 다음 말부터는 막지 않는다.
 
 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
 → claude -p 또는 codex exec 읽기 전용(시간 상한) → 출력의 마지막 JSON → 표 모양 읽기 → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
-→ 주 담당자 입력(additionalContext). 어느 단계가 실패해도 세션을 막지 않고 실패 사실을 넣는다(늘 종료 0).
+→ 주 담당자 입력(additionalContext)·work/ask/gate.json(이번 말에 처음 생긴 질문). 어느 단계가 실패해도 세션을 막지 않고
+실패 사실을 넣는다(늘 종료 0).
+왜 쓰기를 막는가: 실측(봉인 장면 15개, Claude)에서 독자가 찾은 사용자 결정 5개를 주 담당자가 "요청이 정했다"고 보고 묻지 않은 채
+같은 말에서 파일을 고쳤다. 질문을 목록으로 넣어 주는 것만으로는 쓰기 전에 묻는 순서가 지켜지지 않았다.
 실행마다 독자 원문·시간·토큰을 work/ask/reader-runs/ 에 남긴다.
 """
 import argparse
@@ -44,6 +50,12 @@ WRITE_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task",
 WORKTREE = "worktree"  # 근거 줄의 rev 가 이 값이면 커밋이 아니라 지금 작업 트리의 파일이다
 SENT_CHARS = 2000  # 보낸 글은 출처가 아니라 무엇을 물었는지 알리는 맥락이라 앞부분만 넘긴다
 REVISIONS_SHOWN = 60
+# 상황의 갈래(kind). 사용자 말이 이름 댄 대상(요청) 밖의 세 갈래는 사용자가 말하지 않은 범위다: 요청 인용이나 기준 관찰은
+# 그 범위를 정하지 못하고, 사용자 답이나 합의 문서만 정한다. 실측(봉인 장면, Claude·Codex)에서 묻지 않고 정한 결정은 거의 모두
+# 이 세 갈래였다: 같은 문제가 있는 다른 화면, 바꾼 뒤 사라지는 값, 기준 판에 없던 구조.
+ASKED_KIND = "요청"
+OUTSIDE_KINDS = ("같은 모양", "사라지는 것", "기준에 없음")
+GATE_FILE = "gate.json"  # work/ask 아래: 이번 말에 처음 생긴 질문. hook 이 쓰고 gate 가 읽는다
 
 
 class ReaderFailed(Exception):
@@ -144,7 +156,7 @@ def reader_task(turns, sent, revision_text, previous):
 def new_run(started):
     """reader-runs 기록 한 건. 두 도구가 같은 칸을 쓴다: tokens 는 캐시에서 읽은 몫을 포함한 입력+출력, cached 는 그 캐시 몫."""
     return {"started": started, "seconds": None, "turns": None, "tokens": None, "cached": None,
-            "kept_facts": None, "dropped": [], "error": None}
+            "kept_facts": None, "dropped": [], "denied": [], "error": None}
 
 
 def run_reader(task, root, host="claude", model=None, timeout=READ_SECONDS):
@@ -173,7 +185,10 @@ def run_claude_reader(task, root, timeout):
     usage = out.get("usage") or {}
     if out.get("is_error") or out.get("subtype") != "success":
         raise ReaderFailed(f"독자가 끝내지 못했다({out.get('subtype')}, {out.get('num_turns')}차례)")
-    return str(out.get("result") or ""), {"turns": out.get("num_turns"), "cached": usage.get("cache_read_input_tokens", 0),
+    # 거부된 명령을 남긴다: 실측에서 독자가 "git show 가 거부됐다"고만 적어, 허용 목록의 어느 모양이 막았는지 알 수 없었다
+    denied = [f"{d.get('tool_name')}: {(d.get('tool_input') or {}).get('command') or json.dumps(d.get('tool_input'), ensure_ascii=False)}"
+              for d in out.get("permission_denials") or [] if isinstance(d, dict)]
+    return str(out.get("result") or ""), {"turns": out.get("num_turns"), "cached": usage.get("cache_read_input_tokens", 0), "denied": denied,
                                           "tokens": sum(v for k, v in usage.items() if k.endswith("tokens") and isinstance(v, int))}
 
 
@@ -223,10 +238,10 @@ def last_json(text):
 
 def read_table(found):
     """독자 표를 한 번 읽어 모양을 정하고 (표, 뺀 근거 줄 사유)를 낸다: facts·situations 는 객체 배열, 각 evidence 는
-    {rev, file, line, text} 배열, axes·not_found 는 객체만. facts·situations 배열 자리가 틀리면 표를 쓸 수 없어 실패다.
+    {rev, file, line, text} 배열, changes·not_found 는 객체만. facts·situations 배열 자리가 틀리면 표를 쓸 수 없어 실패다.
     모양이 틀린 근거 줄은 여기서 빼고 사유를 남긴다(근거가 비면 그 사실은 대조에서 빠진다). 이 뒤의 코드는 모양을 다시 검사하지 않는다."""
     table, dropped = json.loads(json.dumps(found)), []
-    for key in ("facts", "situations"):
+    for key in ("facts", "situations", "changes"):
         table[key] = table.get(key) or []
         if not isinstance(table[key], list) or not all(isinstance(x, dict) for x in table[key]):
             raise ReaderFailed(f"독자 표의 {key} 는 객체 배열이어야 한다")
@@ -234,10 +249,8 @@ def read_table(found):
             evidence = item.get("evidence") or []
             lines = [(ev, evidence_line(ev)) for ev in (evidence if isinstance(evidence, list) else [evidence])]
             item["evidence"] = [line for _, line in lines if line]
-            name = item.get("fact") or item.get("id")
+            name = item.get("fact") or item.get("id") or item.get("what")
             dropped += [f"{name} 근거 {str(ev)[:60]}: 판·파일·줄 번호·충분한 글자 가운데 빠진 것이 있다" for ev, line in lines if not line]
-    axes = table.get("axes") if isinstance(table.get("axes"), dict) else {}
-    table["axes"] = {axis: [e for e in axes.get(axis) or [] if isinstance(e, dict)] for axis in ("states", "commands")}
     table["not_found"] = [m for m in table.get("not_found") or [] if isinstance(m, dict)]
     return table, dropped
 
@@ -275,14 +288,17 @@ def cite(ev):
     return f"{'' if ev['rev'] == WORKTREE else ev['rev'] + ':'}{ev['file']}:{ev['line']}"
 
 
-def checked(table, root, turns, previous):
-    """독자 표를 코드로 대조한다. 입력은 바꾸지 않는다.
+def checked(table, root, turns, previous, sent=()):
+    """독자 표를 코드로 대조한다. 입력은 바꾸지 않는다. 틀린 줄만 빼거나 고치고 표 전체를 버리지 않는다.
     - 사실: 근거 줄이 하나 이상이고 모두 맞을 때만 남는다.
-    - 상황: 맞지 않는 근거 줄은 뺀다. 기준·합의로 확정한 줄은 맞는 근거 줄이 없으면 미정으로 내린다.
+    - 상황: 맞지 않는 근거 줄은 뺀다. 기준·합의로 확정한 줄은 맞는 근거 줄이 없으면 미정으로 내린다. results 에 없는 기본값은 기본값만 뺀다.
       인용(요청·답·기준·합의)은 situations.classify 가 사용자 말·문서와 대조한다.
-    - 이전 표가 있으면 그 줄을 줄이거나 근거 없이 바꾸지 않았는지 situations.reader_kept 로 본다.
-    반환: (대조한 표, classify 결과, 뺀 주장 목록). 표 모양이 틀렸거나 이전 표를 줄였으면 ReaderFailed."""
+    - 확정은 갈래가 허락한 출처일 때만 남는다: 갈래가 없으면 미정, 요청 밖 세 갈래는 답·합의일 때만(OUTSIDE_KINDS).
+    - 답은 사용자가 그 질문을 받은 뒤의 말일 때만 답이다(answer_problem). sent 는 말마다 그 뒤에 보낸 글이다.
+    - 이전 표가 있으면 그 줄을 코드가 잇는다(carry_previous).
+    반환: (대조한 표, classify 결과, 뺀 주장 목록). 표 모양(facts·situations 배열)이 틀렸으면 ReaderFailed."""
     table, dropped = read_table(table)
+    earlier = {r.get("id"): r for r in (previous or {}).get("situations") or [] if isinstance(r, dict)}
     facts = []
     for fact in table["facts"]:
         problems = [p for p in (line_problem(root, ev) for ev in fact["evidence"]) if p]
@@ -305,23 +321,83 @@ def checked(table, root, turns, previous):
             item["state"] = "미정"
             item.pop("decided_by", None)
             dropped.append(f"{item.get('id')}: {kind}로 정했다는 근거 줄이 대조를 통과하지 못해 미정으로 내렸다")
-    axes = table["axes"]
-    has_table = any(axes.values())
-    if has_table:  # 표에 없는 칸을 가리킨 상황 하나 때문에 표 전체(사실 포함)를 버리지 않는다: 그 상황만 뺀다
-        names = [{e.get("name") for e in axes[axis]} for axis in ("states", "commands")]
-        stray = [i for i in table["situations"] if not (isinstance(i.get("cell"), list) and len(i["cell"]) == 2
-                                                       and i["cell"][0] in names[0] and i["cell"][1] in names[1])]
-        dropped += [f"{i.get('id')}: 표에 없는 칸 {i.get('cell')} 을 가리켜 뺐다" for i in stray]
-        table["situations"] = [i for i in table["situations"] if i not in stray]
-    result = situations.classify(table if has_table else table["situations"], turns, [root])
+        reason = answer_problem(item, earlier.get(item.get("id")), len(turns), sent) or settle_problem(item)
+        if reason:
+            item["state"] = "미정"
+            item.pop("decided_by", None)
+            dropped.append(f"{item.get('id')}: {reason}")
+        if "default" in item and item["default"] not in (item.get("results") or []):
+            dropped.append(f"{item.get('id')}: 기본값 '{item.pop('default')}' 이 고를 결과(results)에 없어 기본값만 뺐다")
+            item.pop("default_by", None)
+    if previous:
+        dropped += carry_previous(table, previous, turns, root, sent)
+    result = situations.classify(table["situations"], turns, [root])
     dropped += [f"{d['id']}: {d['reason']}" for d in result["demoted"]]
     by_id = {i["id"]: i for i in result["settled"] + result["open"]}
     table["situations"] = [by_id[i["id"]] for i in table["situations"] if i.get("id") in by_id]
-    if previous:
-        shrunk = situations.reader_kept(table, previous, turns, [root])
-        if shrunk:
-            raise ReaderFailed("이전 표를 줄였거나 근거 없이 바꿨다: " + "; ".join(shrunk))
     return table, result, dropped
+
+
+def settle_problem(item):
+    """확정 줄의 출처가 그 줄의 갈래에 맞지 않으면 사유. 맞으면(또는 미정이면) None."""
+    if item.get("state") != "확정":
+        return None
+    kind, by = item.get("kind"), (item.get("decided_by") or {}).get("kind")
+    if kind != ASKED_KIND and kind not in OUTSIDE_KINDS:
+        return f"갈래(kind: 요청·{'·'.join(OUTSIDE_KINDS)})가 없어 무엇이 정할 수 있는지 알 수 없다"
+    if kind in OUTSIDE_KINDS and by not in ("답", "합의"):
+        return f"{kind} 갈래는 사용자가 말하지 않은 범위라 사용자 답이나 합의 문서로만 정해진다({by}로 정했다)"
+    return None
+
+
+def answer_problem(item, earlier, turn, sent):
+    """'답'으로 정한 줄이 실제 답이 아니면 사유. 답은 그 줄의 질문을 그대로 보낸 글 뒤의 사용자 말이거나, 앞선 표가 미정으로
+    남긴 줄에 이번 말이 답한 것이다(보낸 글이 질문을 다른 말로 옮겼어도 사용자는 그 질문을 받았다). 질문을 받기 전의 말은
+    요청이다: 출처를 요청으로 고쳐 적고 갈래 규칙(settle_problem)에 맡긴다. 그래서 요청 갈래는 그대로 정해지고, 요청 밖 갈래는
+    이름만 '답'인 요청 인용으로 닫히지 않는다. '진행' 같은 일반 승인은 결과를 말하지 않으므로, 보낸 글에 그 질문이 그대로
+    있었고 고른 결과가 그 기본값일 때만 답이다."""
+    by = item.get("decided_by") or {}
+    if item.get("state") != "확정" or by.get("kind") != "답":
+        return None
+    earlier = earlier or {}
+    shown = situations._asked_before(item, earlier.get("ask") or item.get("ask") or "", list(sent))
+    if situations._generic(by.get("quote", "")):
+        default = earlier.get("default", item.get("default"))
+        if not shown or item.get("chosen") != default:
+            return "일반 승인('진행' 등)은 그대로 보낸 질문의 기본값만 정한다"
+        return None
+    answered_open = earlier.get("state") == "미정" and item.get("source") == [turn]  # 인용이 이번 말에만 있어야 이번 말의 답이다
+    if not (shown or answered_open):
+        by["kind"] = "요청"  # item 은 read_table 이 만든 사본이다
+    return None
+
+
+def carry_previous(table, previous, turns, root, sent=()):
+    """같은 대화의 앞선 표를 코드가 잇는다. 독자에게 앞선 줄을 글자 그대로 다시 쓰게 하면, 이름 하나만 달라도 표 전체를 버리게 되어
+    둘째 말부터 새 결정이 전달되지 않았다(실측: Claude 둘째 말 이후 조사 19번 중 8번). 그래서 독자 표는 바뀐 줄만 담으면 되고,
+    - 독자가 뺀 상태·명령·상황은 앞선 표의 것을 그대로 둔다.
+    - 앞선 표가 사용자 몫(미정)으로 남긴 줄은 사용자 답(kind 답)으로만 정해진다. '진행' 같은 일반 승인은 바로 앞 보낸 글에
+      그 줄의 질문이 그대로 있었을 때만 답이다(answer_problem). 아니면 앞선 줄을 둔다.
+    - 앞선 표가 정한 줄을 다시 미정으로 돌리는 것은 그 근거(reopened_by 인용)가 사용자 말에 있을 때만이다.
+    표를 바꾸고, 앞선 줄을 지킨 사유 목록을 낸다."""
+    notes = []
+    have = {c.get("id") for c in table["changes"]}
+    table["changes"] += [c for c in previous.get("changes") or [] if isinstance(c, dict) and c.get("id") not in have]
+    new = {i.get("id"): i for i in table["situations"]}
+    rows = []
+    for old in previous.get("situations") or []:  # 앞선 줄을 앞선 순서대로, 새 번호 줄은 그 뒤에
+        if not isinstance(old, dict):
+            continue
+        row = new.pop(old.get("id"), old)
+        closed_without_answer = old.get("state") == "미정" and row.get("state") == "확정" and (row.get("decided_by") or {}).get("kind") != "답"
+        reopened_without_reason = old.get("state") == "확정" and row.get("state") == "미정" and (
+            not row.get("reopened_by") or situations._quote_found({"decided_by": row["reopened_by"], "source": row.get("source")}, turns, [root]))
+        if closed_without_answer or reopened_without_reason:
+            row = old
+            notes.append(f"{old.get('id')}: 이전 표에서 {'사용자 몫으로 남긴 줄을 사용자 답 없이 정해' if closed_without_answer else '정한 줄을 근거 없이 미정으로 돌려'} 이전 표의 줄을 그대로 둔다")
+        rows.append(row)
+    table["situations"] = rows + list(new.values())
+    return notes
 
 
 def brief_for_reply(table, result, dropped, run):
@@ -367,20 +443,28 @@ def hook(host):
         event = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         return 0
-    prompt = str(event.get("prompt") or "").strip()
-    if os.environ.get(GUARD) or not prompt:
+    if os.environ.get(GUARD):
         return 0
     root = HERE.parents[2]  # 설치 위치: <프로젝트>/.agents/skills/wf-ask/reader.py
+    session = str(event.get("session_id") or "")
+    try:
+        save(root, GATE_FILE, {"session": session, "asks": []})  # 이 말의 쓰기 보류는 이 말의 조사만 정한다: 앞 말의 목록을 먼저 지운다
+    except OSError:
+        pass
+    prompt = str(event.get("prompt") or "").strip()
+    if not prompt:
+        return 0
     started = time.time()
-    run, raw, turns = new_run(started), "", [prompt]
+    run, raw, turns, asks = new_run(started), "", [prompt], []
     try:
         turns, sent = conversation(event.get("transcript_path"), prompt)
         previous = previous_table(root, turns)
         raw, usage = run_reader(reader_task(turns, sent, revisions(root), previous), root, host, event.get("model"))
         run.update(usage)
-        table, result, dropped = checked(last_json(raw), root, turns, previous)
+        table, result, dropped = checked(last_json(raw), root, turns, previous, sent)
         run["seconds"] = round(time.time() - started)
         text = brief_for_reply(table, result, dropped, run)
+        asks = situations.compose({"settled": [], "open": [i for i in result["open"] if not seen_before(i, previous, sent)]}, table)
         save(root, "reader.json", {"turns": turns, "table": table})
         run.update(kept_facts=len(table["facts"]), dropped=dropped)
     except Exception as exc:  # 독자 표는 모델 출력이라 모양을 다 막을 수 없다: 어떤 오류든 주 담당자에게 실패 사실로 넣는다
@@ -388,6 +472,7 @@ def hook(host):
         run["error"] = str(exc)
         text = failure_note(exc)
     try:
+        save(root, GATE_FILE, {"session": session, "asks": asks})  # 조사가 실패한 말은 빈 목록: 앞 말의 질문으로 이번 말의 쓰기를 막지 않는다
         save(root, f"reader-runs/{int(started)}-{len(turns)}.json", {"run": run, "turns": turns, "raw": raw})
     except OSError:
         pass  # 기록을 남기지 못해도 주 담당자 입력은 넣는다
@@ -395,11 +480,50 @@ def hook(host):
     return 0
 
 
+def seen_before(item, previous, sent):
+    """사용자가 이 질문을 이미 받았는가: 앞선 표가 같은 줄을 미정으로 남겼거나(그 말의 답에 실렸다), 보낸 글에 질문이 그대로 있다.
+    둘 중 하나로 보는 까닭: 앞선 표와의 연결은 슬래시 명령·대화 압축으로 끊길 수 있고, 보낸 글은 질문을 다른 말로 옮길 수 있다."""
+    if any(isinstance(r, dict) and r.get("id") == item.get("id") and r.get("state") == "미정" for r in (previous or {}).get("situations") or []):
+        return True
+    ask = situations._plain(str(item.get("ask") or ""))
+    return bool(ask) and any(ask in situations._plain(text) for text in sent)
+
+
+def gate():
+    """파일 쓰기 훅. 이번 말에 처음 생긴 질문이 있으면 프로젝트 파일(work/ 밖) 쓰기를 거부하고 그 질문을 사유로 돌려준다."""
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return 0
+    root = HERE.parents[2]
+    tool_input = event.get("tool_input") if isinstance(event, dict) else None
+    if os.environ.get(GUARD) or not isinstance(tool_input, dict):
+        return 0
+    if event.get("tool_name") != "Bash":  # 셸은 무엇을 쓰는지 글자로 가를 수 없어 통째로 막는다(읽기는 Read·Grep·Glob)
+        target = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        path = (root / target).resolve()
+        if not target or root.resolve() not in path.parents or (root / "work").resolve() in path.parents:
+            return 0
+    try:
+        record = json.loads((root / "work/ask" / GATE_FILE).read_text(encoding="utf-8"))
+        asks = record.get("asks") or [] if record.get("session") == str(event.get("session_id") or "") else []  # 다른 세션의 조사는 이 세션을 막지 않는다
+    except (OSError, ValueError, AttributeError):
+        return 0
+    if asks:
+        reason = ("이번 말의 요구 조사가 사용자만 정할 것을 찾았고 사용자는 아직 보지 못했다. 이 말에서는 파일 쓰기와 셸 명령을 막는다"
+                  "(읽기는 Read·Grep·Glob). 이 목록을 그대로 묻고 답을 받는다(다음 말부터는 막지 않는다):\n" + "\n".join(f"{n}. {a}" for n, a in enumerate(asks, 1)))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": reason}}, ensure_ascii=False))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("hook").add_argument("host", nargs="?", choices=("claude", "codex"), default="claude")
-    return hook(parser.parse_args().host)
+    sub.add_parser("gate")
+    args = parser.parse_args()
+    return gate() if args.command == "gate" else hook(args.host)
 
 
 if __name__ == "__main__":
