@@ -197,6 +197,11 @@ class ReaderTest(unittest.TestCase):
         _, result, _ = reader.checked(table(situations=[said]), self.root, [TURN, answer],
                                       table(situations=[open_row(kind="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
         self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
+        # 출처에 이번 말을 끼워 넣어도 인용이 앞 말(요청)이면 답이 아니다
+        mixed = said | {"source": [1, 2], "decided_by": {"kind": "답", "quote": TURN}}
+        _, result, _ = reader.checked(table(situations=[mixed]), self.root, [TURN, "음 글쎄"],
+                                      table(situations=[open_row(kind="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
+        self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
 
     def test_general_approval_chooses_only_the_default_it_was_shown(self):
         previous = table(situations=[open_row()])

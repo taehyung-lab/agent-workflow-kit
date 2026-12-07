@@ -366,7 +366,7 @@ def answer_problem(item, earlier, turn, sent):
         if not shown or item.get("chosen") != default:
             return "일반 승인('진행' 등)은 그대로 보낸 질문의 기본값만 정한다"
         return None
-    answered_open = earlier.get("state") == "미정" and turn in (item.get("source") or [])
+    answered_open = earlier.get("state") == "미정" and item.get("source") == [turn]  # 인용이 이번 말에만 있어야 이번 말의 답이다
     if not (shown or answered_open):
         by["kind"] = "요청"  # item 은 read_table 이 만든 사본이다
     return None
