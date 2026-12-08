@@ -106,10 +106,7 @@ def build_project(project, kit, prepare=None, settings=None, after_install=None,
         raise ProjectError("prepare", str(e))
     if not ok:
         raise ProjectError("prepare")
-    # 설치기는 Codex 설정 폴더가 있으면 전역 hooks.json 에 독자 훅을 건다. 평가 설치가 사용자 전역 설정을 고치지 않게 없는 폴더를 준다
-    # (그래서 이 평가의 Codex 세션에는 전역 독자 훅이 없다).
-    r = subprocess.run(["bash", str(kit / "install.sh"), str(project)], capture_output=True, text=True,
-                       env={**os.environ, "CODEX_HOME": str(project.parent / "no-codex-home")})
+    r = subprocess.run(["bash", str(kit / "install.sh"), str(project)], capture_output=True, text=True)
     if r.returncode != 0:
         raise ProjectError("install", r.stderr)
     if settings is not None:
