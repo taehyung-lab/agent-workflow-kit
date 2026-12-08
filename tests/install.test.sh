@@ -7,6 +7,8 @@
 set -uo pipefail
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# 설치기는 사용자 전역 Codex 설정(CODEX_HOME, 기본 ~/.codex)의 키트 항목을 지운다: 시험이 실제 설정을 건드리지 않게 임시 폴더로 돌린다
+export CODEX_HOME="$tmp/codex-home"
 pass=0; failed=0
 ok() { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
 ng() { failed=$((failed+1)); printf 'FAIL %s\n' "$1"; }
