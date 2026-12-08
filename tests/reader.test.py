@@ -62,7 +62,7 @@ def table(**changes):
                   {"fact": "지금 save 는 날짜도 저장한다", "evidence": [{"rev": "worktree", "file": "app.py", "line": 2, "text": "'date': item.date"}]}],
         "not_found": [],
         "changes": [{"id": "C1", "what": "save 가 저장하는 칸", "evidence": [{"rev": "worktree", "file": "app.py", "line": 2, "text": "'date': item.date"}]}],
-        "situations": [{"id": "Q1", "change": "C1", "kind": "요청", "expect": "날짜가 있는 항목을 저장한다",
+        "situations": [{"id": "Q1", "change": "C1", "scope": "요청", "expect": "날짜가 있는 항목을 저장한다",
                         "results": ["이름만 저장", "이름과 날짜 저장"], "chosen": "이름만 저장", "source": [1], "state": "확정",
                         "decided_by": {"kind": "기준", "quote": "저장 동작을 v1 처럼"}, "observed": {"where": "v1:app.py:2", "value": "이름만 저장"},
                         "evidence": [{"rev": "v1", "file": "app.py", "line": 2, "text": "return {'name': item.name}"}]}],
@@ -73,7 +73,7 @@ def table(**changes):
 
 def open_row(**changes):
     """사용자만 정할 줄 한 벌(미정)."""
-    row = {"id": "Q2", "change": "C1", "kind": "요청", "expect": "날짜가 있는 항목을 저장한다", "results": ["날짜도 남김", "날짜를 뺌"],
+    row = {"id": "Q2", "change": "C1", "scope": "요청", "expect": "날짜가 있는 항목을 저장한다", "results": ["날짜도 남김", "날짜를 뺌"],
            "source": [1], "state": "미정", "evidence": [], "ask": "날짜가 있는 항목을 저장할 때 날짜도 남길까요?",
            "default": "날짜도 남김", "default_by": "추천: 지금 동작"}
     row.update(changes)
@@ -159,17 +159,20 @@ class ReaderTest(unittest.TestCase):
 
     def test_rows_outside_what_the_user_named_close_only_by_answer_or_agreement(self):
         # 같은 모양·사라지는 것·기준에 없음: 사용자가 말하지 않은 범위라 요청 인용·기준 관찰로는 정하지 못한다
-        for kind in ("같은 모양", "사라지는 것", "기준에 없음"):
-            row = table()["situations"][0] | {"kind": kind}
+        for scope in ("같은 모양", "사라지는 것", "기준에 없음"):
+            row = table()["situations"][0] | {"scope": scope}
             _, result, dropped = reader.checked(table(situations=[row]), self.root, [TURN], None)
-            self.assertEqual([i["id"] for i in result["open"]], ["Q1"], kind)
-            self.assertTrue(any(kind in d for d in dropped), kind)
+            self.assertEqual([i["id"] for i in result["open"]], ["Q1"], scope)
+            self.assertTrue(any(scope in d for d in dropped), scope)
         _, result, _ = reader.checked(table(), self.root, [TURN], None)  # 요청 갈래는 기준으로 정해진다
         self.assertEqual([i["id"] for i in result["settled"]], ["Q1"])
 
-    def test_row_without_a_known_kind_is_not_settled(self):
-        row = {k: v for k, v in table()["situations"][0].items() if k != "kind"}
+    def test_row_without_a_known_scope_is_not_settled(self):
+        row = {k: v for k, v in table()["situations"][0].items() if k != "scope"}
         _, result, _ = reader.checked(table(situations=[row]), self.root, [TURN], None)
+        self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
+        # 실측: 갈래 칸과 결정 출처 칸이 둘 다 kind 였을 때 독자가 갈래에 '답'을 적었다. 갈래 값이 아니면 정하지 않는다
+        _, result, _ = reader.checked(table(situations=[row | {"scope": "답"}]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
     def test_general_approval_settles_only_a_question_the_user_was_shown(self):
@@ -183,24 +186,24 @@ class ReaderTest(unittest.TestCase):
 
     def test_answer_counts_only_after_the_user_received_the_question(self):
         # 이름만 '답'인 요청 인용: 질문을 보내기 전 첫 말로 요청 밖 결정을 닫지 못한다
-        named = open_row(kind="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": TURN})
+        named = open_row(scope="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": TURN})
         _, result, dropped = reader.checked(table(situations=[named]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
         self.assertTrue(any("Q2" in d and "같은 모양" in d for d in dropped))
         # 같은 줄이 요청 갈래면 그 요청 인용으로 정해진다(실측: Codex 독자가 첫 말의 요청 인용을 '답'이라 적었다)
-        _, result, _ = reader.checked(table(situations=[named | {"kind": "요청"}]), self.root, [TURN], None)
+        _, result, _ = reader.checked(table(situations=[named | {"scope": "요청"}]), self.root, [TURN], None)
         self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
         self.assertEqual(result["settled"][0]["decided_by"]["kind"], "요청")
         # 앞 말이 미정으로 남긴 줄에 이번 말이 결과를 직접 말했다: 보낸 글이 질문을 다른 말로 옮겼어도 답이다
         answer = "날짜는 빼 주세요"
-        said = open_row(kind="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": answer}, source=[2])
+        said = open_row(scope="같은 모양", state="확정", chosen="날짜를 뺌", decided_by={"kind": "답", "quote": answer}, source=[2])
         _, result, _ = reader.checked(table(situations=[said]), self.root, [TURN, answer],
-                                      table(situations=[open_row(kind="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
+                                      table(situations=[open_row(scope="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
         self.assertEqual([i["id"] for i in result["settled"]], ["Q2"])
         # 출처에 이번 말을 끼워 넣어도 인용이 앞 말(요청)이면 답이 아니다
         mixed = said | {"source": [1, 2], "decided_by": {"kind": "답", "quote": TURN}}
         _, result, _ = reader.checked(table(situations=[mixed]), self.root, [TURN, "음 글쎄"],
-                                      table(situations=[open_row(kind="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
+                                      table(situations=[open_row(scope="같은 모양")]), ["날짜를 함께 저장할지 정해 주세요.", ""])
         self.assertEqual([i["id"] for i in result["open"]], ["Q2"])
 
     def test_general_approval_chooses_only_the_default_it_was_shown(self):
