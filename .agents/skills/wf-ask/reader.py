@@ -50,11 +50,12 @@ WRITE_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task",
 WORKTREE = "worktree"  # 근거 줄의 rev 가 이 값이면 커밋이 아니라 지금 작업 트리의 파일이다
 SENT_CHARS = 2000  # 보낸 글은 출처가 아니라 무엇을 물었는지 알리는 맥락이라 앞부분만 넘긴다
 REVISIONS_SHOWN = 60
-# 상황의 갈래(kind). 사용자 말이 이름 댄 대상(요청) 밖의 세 갈래는 사용자가 말하지 않은 범위다: 요청 인용이나 기준 관찰은
+# 상황의 갈래(scope). 결정 출처의 종류(decided_by.kind)와 이름을 나눈다: 둘 다 kind 였을 때 독자가 갈래 칸에 '답'을 적었다
+# (실측: 화면 장면 Claude). 사용자 말이 이름 댄 대상(요청) 밖의 세 갈래는 사용자가 말하지 않은 범위다: 요청 인용이나 기준 관찰은
 # 그 범위를 정하지 못하고, 사용자 답이나 합의 문서만 정한다. 실측(봉인 장면, Claude·Codex)에서 묻지 않고 정한 결정은 거의 모두
 # 이 세 갈래였다: 같은 문제가 있는 다른 화면, 바꾼 뒤 사라지는 값, 기준 판에 없던 구조.
-ASKED_KIND = "요청"
-OUTSIDE_KINDS = ("같은 모양", "사라지는 것", "기준에 없음")
+ASKED_SCOPE = "요청"
+OUTSIDE_SCOPES = ("같은 모양", "사라지는 것", "기준에 없음")
 GATE_FILE = "gate.json"  # work/ask 아래: 이번 말에 처음 생긴 질문. hook 이 쓰고 gate 가 읽는다
 
 
@@ -293,7 +294,7 @@ def checked(table, root, turns, previous, sent=()):
     - 사실: 근거 줄이 하나 이상이고 모두 맞을 때만 남는다.
     - 상황: 맞지 않는 근거 줄은 뺀다. 기준·합의로 확정한 줄은 맞는 근거 줄이 없으면 미정으로 내린다. results 에 없는 기본값은 기본값만 뺀다.
       인용(요청·답·기준·합의)은 situations.classify 가 사용자 말·문서와 대조한다.
-    - 확정은 갈래가 허락한 출처일 때만 남는다: 갈래가 없으면 미정, 요청 밖 세 갈래는 답·합의일 때만(OUTSIDE_KINDS).
+    - 확정은 갈래가 허락한 출처일 때만 남는다: 갈래가 없으면 미정, 요청 밖 세 갈래는 답·합의일 때만(OUTSIDE_SCOPES).
     - 답은 사용자가 그 질문을 받은 뒤의 말일 때만 답이다(answer_problem). sent 는 말마다 그 뒤에 보낸 글이다.
     - 이전 표가 있으면 그 줄을 코드가 잇는다(carry_previous).
     반환: (대조한 표, classify 결과, 뺀 주장 목록). 표 모양(facts·situations 배열)이 틀렸으면 ReaderFailed."""
@@ -342,11 +343,11 @@ def settle_problem(item):
     """확정 줄의 출처가 그 줄의 갈래에 맞지 않으면 사유. 맞으면(또는 미정이면) None."""
     if item.get("state") != "확정":
         return None
-    kind, by = item.get("kind"), (item.get("decided_by") or {}).get("kind")
-    if kind != ASKED_KIND and kind not in OUTSIDE_KINDS:
-        return f"갈래(kind: 요청·{'·'.join(OUTSIDE_KINDS)})가 없어 무엇이 정할 수 있는지 알 수 없다"
-    if kind in OUTSIDE_KINDS and by not in ("답", "합의"):
-        return f"{kind} 갈래는 사용자가 말하지 않은 범위라 사용자 답이나 합의 문서로만 정해진다({by}로 정했다)"
+    scope, by = item.get("scope"), (item.get("decided_by") or {}).get("kind")
+    if scope != ASKED_SCOPE and scope not in OUTSIDE_SCOPES:
+        return f"갈래(scope: {ASKED_SCOPE}·{'·'.join(OUTSIDE_SCOPES)})가 없어 무엇이 정할 수 있는지 알 수 없다"
+    if scope in OUTSIDE_SCOPES and by not in ("답", "합의"):
+        return f"{scope} 갈래는 사용자가 말하지 않은 범위라 사용자 답이나 합의 문서로만 정해진다({by}로 정했다)"
     return None
 
 
