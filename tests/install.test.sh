@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # install.sh 의 보장을 확인한다: 정상 설치, 충돌·재실행·잘못된 부모·미커밋 키트 거절,
 # 업데이트가 키트 소유 부분만 교체하고 프로젝트 부분을 보존하며, 키트 소유 부분의 로컬 변경은 같은 버전에서도 거절하고
-# 부모 심링크를 따라 대상 밖에 쓰지 않는지. 훅: 세션 시작 정보 훅·요구 독자 훅 항목을 하나씩만 더하거나 지우고(다른 훅·설정 보존, 다시 실행해도 그대로),
-# 훅 명령은 python3·git·claude 가 없어도 세션을 막지 않고 0 으로 끝나는지.
+# 부모 심링크를 따라 대상 밖에 쓰지 않는지. 훅: 세션 시작 정보 훅 항목 하나만 더하거나 지우고(다른 훅·설정 보존, 다시 실행해도 그대로),
+# 훅 명령은 python3·git 이 없어도 아무것도 내지 않고 0 으로 끝나는지.
 # 작업 트리의 키트를 임시 git 저장소로 복사해 커밋 v1·v2를 만들어 시험한다.
 set -uo pipefail
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 pass=0; failed=0
-export CODEX_HOME="$tmp/codex-home"  # 사용자 전역 Codex 설정에 쓰지 않는다. 폴더가 없으면 설치기는 Codex 훅을 건너뛴다
 ok() { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
 ng() { failed=$((failed+1)); printf 'FAIL %s\n' "$1"; }
 kit="$tmp/kit"
@@ -184,90 +183,34 @@ mv "$t/.agents/agent-workflow-kit.version" "$out"; ln -s "$out" "$t/.agents/agen
 if ! install --update "$t" && grep -q 'symlink' "$tmp/err" && [ -L "$t/.agents/agent-workflow-kit.version" ] \
   && [ "$(cat "$out")" = "$before" ]; then ok "update refuses symlinked version file"; else ng "update refuses symlinked version file"; fi
 
-# 훅 항목 확인 도구: 파일 $1 에서 키트 훅(정보 훅 wf-context, 요구 독자 훅 wf-ask/reader)을 빼고 남은 내용이 JSON $2 와 같고,
-# 정보 훅이 SessionStart 에 $3 개(기본 1), 요구 독자 훅이 UserPromptSubmit 에 $4 개(기본 1) 있는지
-kit_hook_ok() { python3 -I - "$1" "$2" "${3:-1}" "${4:-1}" <<'PY'
+# 훅 항목 확인 도구: 파일 $1 에서 키트 정보 훅(wf-context)을 빼고 남은 내용이 JSON $2 와 같고, 키트 항목이 SessionStart 에 정확히 하나인지
+kit_hook_ok() { python3 -I - "$1" "$2" "${3:-1}" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8")); want = json.loads(sys.argv[2]); n_context, n_reader = int(sys.argv[3]), int(sys.argv[4])
-def entries(event, name):
-    return [h for g in d.get("hooks", {}).get(event, []) for h in g.get("hooks", []) if name in str(h.get("command", ""))]
-context, reader = entries("SessionStart", "wf-context/context.py"), entries("UserPromptSubmit", "wf-ask/reader.py")
-assert len(context) == n_context and len(reader) == n_reader, (context, reader)
-# 쓰기 막기 훅: 요구 독자 훅과 짝으로, 파일 쓰기 도구에만 건다
-gates = [(g.get("matcher"), h) for g in d.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", []) if "wf-ask/reader.py" in str(h.get("command", ""))]
-assert len(gates) == n_reader and all(m == "Edit|Write|MultiEdit|NotebookEdit|Bash" and '"$f" gate' in h["command"] for m, h in gates), gates
-assert all(h.get("timeout") == 10 for h in context) and all(h.get("timeout") == 360 for h in reader)
-assert "approval-gate" not in json.dumps(context + reader)
+d = json.load(open(sys.argv[1], encoding="utf-8")); want = json.loads(sys.argv[2]); n = int(sys.argv[3])
+kit = [h for g in d.get("hooks", {}).get("SessionStart", []) for h in g.get("hooks", []) if "wf-context/context.py" in str(h.get("command", ""))]
+assert len(kit) == n, kit
+assert all("approval-gate" not in json.dumps(h) for h in kit) and all(h.get("timeout") == 10 for h in kit)
 hooks = d.get("hooks", {})
-kit = ("wf-context/context.py", "wf-ask/reader.py")
 for ev in list(hooks):
-    hooks[ev] = [g for g in ({**g, "hooks": [h for h in g.get("hooks", []) if not any(k in str(h.get("command", "")) for k in kit)]} for g in hooks[ev]) if g["hooks"]]
+    hooks[ev] = [g for g in ({**g, "hooks": [h for h in g.get("hooks", []) if "wf-context/context.py" not in str(h.get("command", ""))]} for g in hooks[ev]) if g["hooks"]]
     if not hooks[ev]: del hooks[ev]
 if not hooks: d.pop("hooks", None)
 assert d == want, (d, want)
 PY
 }
 
-# 훅: 처음 설치는 정보 훅·요구 독자 훅 항목을 하나씩만 더하고, 기존 훅·권한 설정은 그대로 둔다(파일 쓰기·명령 허용은 각 도구의 권한 설정이 맡는다)
+# 훅: 처음 설치는 정보 훅 항목 하나만 더하고, 기존 훅·권한 설정은 그대로 둔다(파일 쓰기·명령 허용은 각 도구의 권한 설정이 맡는다)
 t="$tmp/hooks-fresh"; mkdir -p "$t/.claude" "$t/.codex"
 printf '{"permissions": {"defaultMode": "plan"},\n "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}' > "$t/.claude/settings.json"
 printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-stop.sh"}]}]}}' > "$t/.codex/hooks.json"
 t2="$tmp/hooks-none"; mkdir "$t2"
 codex_before=$(cat "$t/.codex/hooks.json")
-if install "$t" && grep -q 'information only' "$tmp/out" && grep -q 'Reader hook' "$tmp/out" && install "$t2" \
+if install "$t" && grep -q 'information only' "$tmp/out" && install "$t2" \
   && kit_hook_ok "$t/.claude/settings.json" '{"permissions": {"defaultMode": "plan"}, "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}' \
   && [ "$(cat "$t/.codex/hooks.json")" = "$codex_before" ] \
   && kit_hook_ok "$t2/.claude/settings.json" '{}' && [ ! -e "$t2/.codex" ] \
   && grep -q 'CLAUDE_PROJECT_DIR' "$t2/.claude/settings.json" && grep -q 'context.py inspect' "$tmp/out" \
-  && [ ! -e "$t2/.agents/skills/wf-design" ] && [ -f "$t2/.agents/skills/wf-context/context.py" ]; then ok "fresh install adds only the Claude information and reader hooks, no Codex hook, keeps existing hooks and permissions"; else ng "fresh install adds only the Claude information and reader hooks, no Codex hook, keeps existing hooks and permissions"; cat "$tmp/err"; fi
-
-# Codex 요구 독자 훅: 전역 Codex 설정(CODEX_HOME)이 있으면 UserPromptSubmit 에 하나만 더하고 다른 훅은 그대로 둔다.
-# 다시 설치해도 그대로이고, 예전 키트 독자 항목은 바꿔 끼운다. 명령은 Codex 설정 폴더에 복사한 입구 파일 하나를 부르고(쉘에 코드를
-# 끼워 넣지 않는다), 다시 설치하면 입구 파일만 키트 판으로 되돌린다. 명령은 키트가 없는 저장소·저장소 밖에서 아무것도 내지 않고 0 이다.
-mkdir -p "$CODEX_HOME"
-printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"orca.sh"},{"type":"command","command":"python3 old/.agents/skills/wf-ask/reader.py hook codex"}]}]}}' > "$CODEX_HOME/hooks.json"
-t="$tmp/codex-reader"; mkdir "$t"
-codex_entries() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" | ".join(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"]))' "$CODEX_HOME/hooks.json"; }
-entry="$CODEX_HOME/agent-workflow-kit/codex_hook.py"
-if install "$t" && grep -q 'Reader hook registered in .*codex-home/hooks.json' "$tmp/out" && first=$(cat "$CODEX_HOME/hooks.json") \
-  && [ "$(codex_entries | grep -o -E 'wf-ask/reader.py|codex_hook.py' | wc -l | tr -d ' ')" = 1 ] \
-  && [ "$(codex_entries)" = "orca.sh | python3 -I $(python3 -I -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "$entry") 2>/dev/null; exit 0" ] && cmp -s "$entry" "$kit/.agents/skills/wf-ask/codex_hook.py" \
-  && echo '# 바뀜' >> "$entry" && install --update "$t" && [ "$(cat "$CODEX_HOME/hooks.json")" = "$first" ] \
-  && cmp -s "$entry" "$kit/.agents/skills/wf-ask/codex_hook.py" && [ ! -e "$t/.codex" ]; then
-  ok "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"
-else ng "Codex reader hook goes once into the global Codex settings, keeps other hooks, replaces an old kit entry, stays put on rerun"; cat "$tmp/err"; fi
-xcmd=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"] if "codex_hook.py" in h["command"]))' "$CODEX_HOME/hooks.json")
-mkdir -p "$tmp/no-kit-repo" "$tmp/not-a-repo"; git -C "$tmp/no-kit-repo" init -q
-if [ -z "$(cd "$tmp/no-kit-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/no-kit-repo" && echo '{}' | sh -c "$xcmd") \
-  && [ -z "$(cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd")" ] && (cd "$tmp/not-a-repo" && echo '{}' | sh -c "$xcmd"); then
-  ok "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"
-else ng "Codex reader hook command does nothing and exits 0 in a repository without the kit or outside a repository"; fi
-# 남의 저장소에 심은 독자 파일: Codex 에서 신뢰하지 않은 프로젝트면 돌지 않고, 신뢰하면 돈다
-mkdir -p "$tmp/planted/.agents/skills/wf-ask"; git -C "$tmp/planted" init -q
-printf 'print("RAN")\n' > "$tmp/planted/.agents/skills/wf-ask/reader.py"
-untrusted=$(cd "$tmp/planted" && echo '{}' | sh -c "$xcmd")
-printf '[projects."%s"]\ntrust_level = "trusted"\n' "$tmp/planted" > "$CODEX_HOME/config.toml"
-trusted=$(cd "$tmp/planted" && echo '{}' | sh -c "$xcmd")
-if [ -z "$untrusted" ] && [ "$trusted" = RAN ]; then ok "Codex reader hook runs a repository's reader only in a project trusted in Codex"
-else ng "Codex reader hook runs a repository's reader only in a project trusted in Codex ($untrusted/$trusted)"; fi
-# 신뢰한 저장소의 새 워크트리에서도 돈다(Codex 는 워크트리를 원래 저장소의 신뢰로 본다)
-git -C "$tmp/planted" add -A && git -C "$tmp/planted" -c user.name=t -c user.email=t@t commit -qm planted && git -C "$tmp/planted" worktree add -q "$tmp/planted-wt"
-in_worktree=$(cd "$tmp/planted-wt" && echo '{}' | sh -c "$xcmd")
-if [ "$in_worktree" = RAN ]; then ok "Codex reader hook runs in a new worktree of a trusted repository"
-else ng "Codex reader hook runs in a new worktree of a trusted repository ($in_worktree)"; fi
-# 전역 hooks.json 이 dotfile 관리용 심링크면 링크를 지키고 대상 파일에 쓴다
-rm -rf "$CODEX_HOME"; mkdir -p "$CODEX_HOME" "$tmp/dotfiles"; echo '{}' > "$tmp/dotfiles/hooks.json"; ln -s "$tmp/dotfiles/hooks.json" "$CODEX_HOME/hooks.json"
-if install --update "$t" && [ -L "$CODEX_HOME/hooks.json" ] && grep -q codex_hook.py "$tmp/dotfiles/hooks.json"; then ok "Codex reader hook keeps a symlinked global hooks.json and writes its target"
-else ng "Codex reader hook keeps a symlinked global hooks.json and writes its target"; cat "$tmp/err"; fi
-# python3 에 tomllib(3.11+)이 없으면 입구 파일이 조용히 돌지 않으므로 걸지 않고 알린다
-rm -rf "$CODEX_HOME"; mkdir -p "$CODEX_HOME" "$tmp/oldpy"; real_py=$(command -v python3)
-printf '#!/bin/sh
-case "$*" in *"import tomllib"*) exit 1;; esac
-exec %s "$@"
-' "$real_py" > "$tmp/oldpy/python3"; chmod +x "$tmp/oldpy/python3"
-if PATH="$tmp/oldpy:$PATH" install --update "$t" && [ ! -e "$CODEX_HOME/hooks.json" ] && grep -q 'Python 3.11' "$tmp/out"; then ok "Codex reader hook is not registered when python3 lacks tomllib, and says so"
-else ng "Codex reader hook is not registered when python3 lacks tomllib, and says so"; cat "$tmp/out" "$tmp/err"; fi
-rm -rf "$CODEX_HOME"
+  && [ ! -e "$t2/.agents/skills/wf-design" ] && [ -f "$t2/.agents/skills/wf-context/context.py" ]; then ok "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; else ng "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; cat "$tmp/err"; fi
 
 # 훅 명령: python3·git 이 없거나 키트 파일이 없어도 아무것도 내지 않고 0. 있으면 정보 JSON 을 내고 0(git 저장소가 아니어도)
 cmd_of() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["SessionStart"] for h in g["hooks"] if "wf-context" in h["command"]))' "$1"; }
@@ -278,20 +221,6 @@ o4=$(cd "$t2" && echo '{"hook_event_name": "SessionStart", "source": "resume"}' 
 if [ "$r1$r3$r4" = 000 ] && [ -z "$o1$o3" ] \
   && printf '%s' "$o4" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; assert d["hookEventName"]=="SessionStart" and "실경로" in d["additionalContext"] and "resume" in d["additionalContext"]' \
   ; then ok "hook command: silent exit 0 without python3/git/kit file; information JSON exit 0 otherwise"; else ng "hook command exit/output: $r1$r3$r4 [$o1|$o3]"; fi
-
-# 요구 독자 훅 명령: python3·키트 파일이 없거나 독자 세션 안(재귀 방지 표시)이면 아무것도 내지 않고 0.
-# 독자를 돌리지 못하면(claude 명령 없음) 세션을 막지 않고 실패 사실을 주 담당자 입력으로 넣고 0, 쓰는 곳은 work/ask 뿐이다(실행 기록·쓰기 막기 목록).
-rcmd=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["UserPromptSubmit"] for h in g["hooks"] if "wf-ask/reader.py" in h["command"]))' "$t2/.claude/settings.json")
-mkdir -p "$tmp/no-claude"; ln -sf "$(command -v python3)" "$tmp/no-claude/python3"; ln -sf "$(command -v git)" "$tmp/no-claude/git"
-prompt='{"hook_event_name": "UserPromptSubmit", "prompt": "예전 판처럼 해 주세요", "transcript_path": ""}'
-before=$(snap "$t2")
-p1=$(cd "$t2" && echo "$prompt" | CLAUDE_PROJECT_DIR="$t2" PATH="$tmp/empty-path" /bin/sh -c "$rcmd"); q1=$?
-p2=$(cd "$tmp" && echo "$prompt" | CLAUDE_PROJECT_DIR="$tmp/no-such" /bin/sh -c "$rcmd"); q2=$?
-p3=$(cd "$t2" && echo "$prompt" | AGENT_WORKFLOW_KIT_READER=1 CLAUDE_PROJECT_DIR="$t2" /bin/sh -c "$rcmd"); q3=$?
-p4=$(cd "$t2" && echo "$prompt" | CLAUDE_PROJECT_DIR="$t2" PATH="$tmp/no-claude" /bin/sh -c "$rcmd"); q4=$?
-if [ "$q1$q2$q3$q4" = 0000 ] && [ -z "$p1$p2$p3" ] \
-  && printf '%s' "$p4" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; assert d["hookEventName"]=="UserPromptSubmit" and "조사를 끝내지 못했다" in d["additionalContext"] and "claude" in d["additionalContext"]' \
-  && [ "$(snap "$t2" | grep -v './work/ask/')" = "$before" ] && ls "$t2/work/ask/reader-runs/"*.json >/dev/null 2>&1; then ok "reader hook command: silent exit 0 without python3/kit file or inside the reader; failure note exit 0 without claude, writes only work/ask"; else ng "reader hook command exit/output: $q1$q2$q3$q4 [$p1|$p2|$p3|$p4]"; fi
 
 # 훅 설정 파일이 깨졌거나 심링크면 아무것도 쓰기 전에 멈춘다
 t="$tmp/hooks-broken"; mkdir -p "$t/.codex"; printf '{"hooks": ' > "$t/.codex/hooks.json"
@@ -332,10 +261,8 @@ c = json.load(open(sys.argv[1])); x = json.load(open(sys.argv[2]))
 h = c["hooks"]
 assert c["enabledPlugins"] == {"superpowers@claude-plugins-official": False} and c["permissions"] == {"allow": ["Bash(pnpm test)"]}
 assert h["PostToolUse"] == [{"matcher": "^(Edit|Write)$", "hooks": [{"type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/format/edited.mjs\" --hook", "timeout": 60}]}]
-assert h["PreToolUse"][0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}
-assert len(h["PreToolUse"]) == 2 and h["PreToolUse"][1]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit|Bash" and "wf-ask/reader.py" in h["PreToolUse"][1]["hooks"][0]["command"]
-assert set(h) == {"PostToolUse", "PreToolUse", "SessionStart", "UserPromptSubmit"} and len(h["SessionStart"]) == 1 and "wf-context/context.py" in h["SessionStart"][0]["hooks"][0]["command"]
-assert len(h["UserPromptSubmit"]) == 1 and "wf-ask/reader.py" in h["UserPromptSubmit"][0]["hooks"][0]["command"]
+assert h["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]
+assert set(h) == {"PostToolUse", "PreToolUse", "SessionStart"} and len(h["SessionStart"]) == 1 and "wf-context/context.py" in h["SessionStart"][0]["hooks"][0]["command"]
 assert x == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-stop.sh"}]}]}}, x' "$t/.claude/settings.json" "$t/.codex/hooks.json"; }
   if bash "$ok_kit/install.sh" --update "$t" >"$tmp/out" 2>"$tmp/err" \
     && [ "$(gates "$t/.claude/settings.json")" = 0 ] && [ "$(gates "$t/.codex/hooks.json")" = 0 ] && settings_ok \
@@ -364,7 +291,7 @@ if git -C "$src" rev-parse -q --verify "v3.1.0^{commit}" >/dev/null; then
   printf '{"hooks": {"PostToolUse": [{"matcher": "^(Edit|Write)$", "hooks": [{"type": "command", "command": "fmt.sh", "timeout": 60}]}]}, "enabledPlugins": {"p@x": false}}' > "$t/.claude/settings.json"
   bash "$k31/install.sh" "$t" >/dev/null 2>&1
   keep31='{"hooks": {"PostToolUse": [{"matcher": "^(Edit|Write)$", "hooks": [{"type": "command", "command": "fmt.sh", "timeout": 60}]}]}, "enabledPlugins": {"p@x": false}}'
-  [ ! -e "$t/.codex" ] && kit_hook_ok "$t/.claude/settings.json" "$keep31" 0 0 && ok "fixture: v3.1.0 installer wrote no hooks" || ng "fixture: v3.1.0 installer wrote no hooks"
+  [ ! -e "$t/.codex" ] && kit_hook_ok "$t/.claude/settings.json" "$keep31" 0 && ok "fixture: v3.1.0 installer wrote no hooks" || ng "fixture: v3.1.0 installer wrote no hooks"
   (cd "$k31" && git ls-files -z | xargs -0 rm -f) && (cd "$src" && tar cf - --exclude=.git --exclude=__pycache__ .) | (cd "$k31" && tar xf -)
   g31 add -A; g31 commit -qm new
   if bash "$k31/install.sh" --update "$t" >"$tmp/out" 2>"$tmp/err" && kit_hook_ok "$t/.claude/settings.json" "$keep31" && [ ! -e "$t/.codex/hooks.json" ] \
@@ -377,7 +304,7 @@ if git -C "$src" rev-parse -q --verify "v3.1.0^{commit}" >/dev/null; then
   if bash "$k31/install.sh" --update "$t" >"$tmp/out" 2>&1 && [ "$(snap "$t")" = "$before" ]; then ok "rerun keeps a user SessionStart hook next to the kit entry untouched"; else ng "rerun keeps a user SessionStart hook next to the kit entry untouched"; fi
   git -C "$k31" rm -q -r .agents/skills/wf-context; g31 commit -qm drop-context
   if bash "$k31/install.sh" --update "$t" >"$tmp/out" 2>"$tmp/err" && [ ! -e "$t/.agents/skills/wf-context" ] \
-    && kit_hook_ok "$t/.claude/settings.json" "$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); d["hooks"]["SessionStart"]=[{"matcher": "startup", "hooks": [{"type": "command", "command": "my-start.sh"}]}]; print(json.dumps(d))' "$keep31")" 0 1 \
+    && kit_hook_ok "$t/.claude/settings.json" "$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); d["hooks"]["SessionStart"]=[{"matcher": "startup", "hooks": [{"type": "command", "command": "my-start.sh"}]}]; print(json.dumps(d))' "$keep31")" 0 \
     && [ ! -e "$t/.codex/hooks.json" ] && grep -q 'Removed kit hook entries' "$tmp/out"; then ok "update to a kit without the inspector removes only kit hook entries (user hooks, formatter, plugins kept)"; else ng "update to a kit without the inspector removes only kit hook entries (user hooks, formatter, plugins kept)"; cat "$tmp/err"; fi
 else
   ng "upgrade from v3.1.0: tag not found in kit checkout (fetch tags, e.g. git fetch --tags)"
@@ -399,8 +326,6 @@ h["SessionStart"][0]["hooks"].append({"type": "command", "command": "my-start.sh
 h["PostToolUse"]=[{"matcher": "^(apply_patch|Edit|Write)$", "hooks": [{"type": "command", "command": "lint.sh"}]}]
 d["other"]={"keep": True}; json.dump(d, open(p, "w"))' "$ta/.codex/hooks.json"
   claude_before=$(cat "$ta/.claude/settings.json")
-  claude_kept=$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); d.pop("hooks"); print(json.dumps(d))' "$claude_before")
-  [ "$(grep -c 'wf-context/context.py' "$ta/.claude/settings.json")" = 1 ] || ng "fixture: v3.4.3 installer registered the Claude information hook"
   (cd "$k34" && git ls-files -z | xargs -0 rm -f) && (cd "$src" && tar cf - --exclude=.git --exclude=__pycache__ .) | (cd "$k34" && tar xf -)
   g34 add -A; g34 commit -qm new
   if bash "$k34/install.sh" --update "$ta" >"$tmp/out" 2>"$tmp/err" && bash "$k34/install.sh" --update "$tb" >>"$tmp/out" 2>>"$tmp/err" \
@@ -409,12 +334,40 @@ d=json.load(open(sys.argv[1]))
 assert d == {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "my-start.sh"}]}],
                        "PostToolUse": [{"matcher": "^(apply_patch|Edit|Write)$", "hooks": [{"type": "command", "command": "lint.sh"}]}]},
              "other": {"keep": True}}, d' "$ta/.codex/hooks.json" \
-    && [ ! -e "$tb/.codex/hooks.json" ] && kit_hook_ok "$ta/.claude/settings.json" "$claude_kept" \
-    && grep -q 'Removed kit hook entries from .codex/hooks.json' "$tmp/out"; then ok "update from v3.4.3 removes only the Codex kit hook (project hooks, order, other keys kept; kit-only file removed; Claude information hook kept, reader hook added)"; else ng "update from v3.4.3 removes only the Codex kit hook (project hooks, order, other keys kept; kit-only file removed; Claude information hook kept, reader hook added)"; cat "$tmp/err"; fi
+    && [ ! -e "$tb/.codex/hooks.json" ] && [ "$(cat "$ta/.claude/settings.json")" = "$claude_before" ] \
+    && grep -q 'Removed kit hook entries from .codex/hooks.json' "$tmp/out"; then ok "update from v3.4.3 removes only the Codex kit hook (project hooks, order, other keys kept; kit-only file removed; Claude hook kept)"; else ng "update from v3.4.3 removes only the Codex kit hook (project hooks, order, other keys kept; kit-only file removed; Claude hook kept)"; cat "$tmp/err"; fi
   before=$(snap "$ta")
   if bash "$k34/install.sh" --update "$ta" >"$tmp/out" 2>&1 && [ "$(snap "$ta")" = "$before" ]; then ok "rerun after Codex hook removal changes nothing"; else ng "rerun after Codex hook removal changes nothing"; fi
 else
   ng "update from v3.4.3: tag not found in kit checkout (fetch tags, e.g. git fetch --tags)"
+fi
+
+# v4.2~4.3 에서 내려온다: 말마다 도는 요구 독자·편집 막기 훅(프로젝트)과 Codex 전역 독자 훅을 지우고, 정보 훅·다른 훅은 그대로 둔다
+if git -C "$src" rev-parse -q --verify v4.3.2 >/dev/null; then
+  k43="$tmp/kit-432"; mkdir "$k43"
+  g43() { git -C "$k43" -c user.name=t -c user.email=t@t "$@" >/dev/null; }
+  git -C "$src" archive v4.3.2 | tar xf - -C "$k43"; g43 init -q; g43 add -A; g43 commit -qm v432
+  t43="$tmp/down432"; mkdir -p "$t43" "$tmp/codex43"
+  printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify.sh"}]}]}}' > "$tmp/codex43/hooks.json"
+  CODEX_HOME="$tmp/codex43" bash "$k43/install.sh" "$t43" >/dev/null 2>&1
+  python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1])); d["hooks"].setdefault("PreToolUse", []).append({"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}); json.dump(d, open(sys.argv[1], "w"))' "$t43/.claude/settings.json"
+  grep -q 'wf-ask/reader.py' "$t43/.claude/settings.json" && grep -q codex_hook.py "$tmp/codex43/hooks.json" && ok "fixture: v4.3.2 installer registered the reader hooks" || ng "fixture: v4.3.2 installer registered the reader hooks"
+  (cd "$k43" && git ls-files -z | xargs -0 rm -f) && (cd "$src" && tar cf - --exclude=.git --exclude=__pycache__ .) | (cd "$k43" && tar xf -)
+  g43 add -A; g43 commit -qm back
+  if CODEX_HOME="$tmp/codex43" bash "$k43/install.sh" --update "$t43" >"$tmp/out" 2>"$tmp/err" \
+    && python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))["hooks"]
+assert set(d) == {"SessionStart", "PreToolUse"}, d
+assert "wf-context/context.py" in d["SessionStart"][0]["hooks"][0]["command"]
+assert d["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}], d
+c=json.load(open(sys.argv[2]))
+assert c == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify.sh"}]}]}}, c' "$t43/.claude/settings.json" "$tmp/codex43/hooks.json" \
+    && [ ! -e "$t43/.agents/skills/wf-ask/reader.py" ] && [ ! -e "$tmp/codex43/agent-workflow-kit" ]; then
+    ok "update from v4.3.2 removes the reader hooks (project and global Codex) and keeps other hooks"
+  else ng "update from v4.3.2 removes the reader hooks (project and global Codex) and keeps other hooks"; cat "$tmp/err"; cat "$t43/.claude/settings.json"; cat "$tmp/codex43/hooks.json"; fi
+else
+  ng "update from v4.3.2: tag not found in kit checkout"
 fi
 
 printf '%d passed, %d failed\n' "$pass" "$failed"

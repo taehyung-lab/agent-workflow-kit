@@ -470,6 +470,5 @@ python3 -I "$here/../tests/agent-evidence.test.py" && ok "턴별 원본 에이�
 python3 -I "$here/../tests/discovery-review.test.py" && ok "저장 원문의 독립 재판독" || ng "저장 원문의 독립 재판독"
 python3 -I "$here/../tests/evaluation-budget.test.py" && ok "평가 실행 한도 보존" || ng "평가 실행 한도 보존"
 python3 -I "$here/../tests/document-budget.test.py" && ok "행동 평가 전 문서 예산" || ng "행동 평가 전 문서 예산"
-python3 -I "$here/../tests/reader.test.py" && ok "요구 독자 훅의 근거 대조·실패 처리" || ng "요구 독자 훅의 근거 대조·실패 처리"
 printf '%d passed, %d failed%s\n' "$pass" "$failed" "${unrun:+, 미실행: $unrun}"
 [ "$failed" -eq 0 ]
