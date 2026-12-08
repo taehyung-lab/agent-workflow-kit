@@ -12,7 +12,8 @@
       표준 입력은 훅 JSON. 독자는 그 말을 받은 도구와 같은 도구로 돌린다(Codex 판을 재면 Codex 만 쓰게).
   python3 .agents/skills/wf-ask/reader.py gate
       쓰기 훅(Claude PreToolUse, Edit·Write·MultiEdit·NotebookEdit·Bash). 이번 말의 조사가 처음 찾은 "사용자만 정할 것"이 있으면
-      사용자가 그 질문을 보기 전이므로 프로젝트 파일 쓰기와 셸 명령을 거부한다(work/ 아래 키트 기록은 쓴다). 다음 말부터는 막지 않는다.
+      사용자가 그 질문을 보기 전이므로 프로젝트 파일 쓰기와 셸 명령을 거부한다(work/ 아래 키트 기록은 쓴다). 같은 말에서 질문 창(AskUserQuestion)으로
+      답을 받았거나 다음 말이 오면 막지 않는다.
 
 처리 순서: 훅 입력 → 대화 기록에서 사용자 말과 그 뒤 보낸 글 → 독자 입력 조립(지시문·판 목록·이전 표·대화)
 → claude -p 또는 codex exec 읽기 전용(시간 상한) → 출력의 마지막 JSON → 표 모양 읽기 → 근거 대조(줄·인용·이전 표 보존) → work/ask/reader.json
@@ -84,38 +85,86 @@ def message_of(event):
     return None
 
 
-def conversation(transcript_path, prompt):
-    """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
-    도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다.
-    기록이 없으면(경로가 비었거나 파일이 아직 없다) 첫 말이다. 있는데 읽지 못하면 실패다: 앞선 말 없이 조사하면 이미 답한 선택을
-    다시 묻게 된다."""
-    turns, sent = [], []
+ASK_TOOL = "AskUserQuestion"  # Claude 질문 창: 질문은 도구 호출, 답은 그 도구의 결과로 기록된다
+
+
+def asked_in(content):
+    """보낸 글 한 묶음에서 질문 창으로 보인 질문(도구 호출 id, 질문 글들)."""
+    return [(p.get("id"), [str(q.get("question") or "") for q in (p.get("input") or {}).get("questions") or [] if isinstance(q, dict)])
+            for p in content or [] if isinstance(p, dict) and p.get("type") == "tool_use" and p.get("name") == ASK_TOOL]
+
+
+def answered_in(content, asked_ids):
+    """사용자 묶음에서 질문 창의 답 글. 다른 도구의 결과(파일 내용 등)는 사용자가 쓴 글이 아니라 뺀다."""
+    texts = []
+    for p in content or []:
+        if isinstance(p, dict) and p.get("type") == "tool_result" and p.get("tool_use_id") in asked_ids:
+            body = p.get("content")
+            texts.append(body if isinstance(body, str) else "\n".join(str(b.get("text", "")) for b in body or [] if isinstance(b, dict)))
+    return "\n".join(t for t in texts if t).strip()
+
+
+def transcript_events(transcript_path):
+    """대화 기록의 대화 메시지 목록. 기록이 없으면 빈 목록, 읽지 못하면 OSError."""
     try:
         lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines() if transcript_path else []
     except FileNotFoundError:
         lines = []
-    except OSError as exc:
-        raise ReaderFailed(f"대화 기록을 읽지 못했다({exc.__class__.__name__})")
+    messages = []
     for line in lines:
         event = json_or_none(line)  # 쓰는 중인 마지막 줄은 아직 JSON 이 아닐 수 있다
         message = message_of(event) if event else None
-        if not message or message.get("role") not in ("user", "assistant"):
-            continue
+        if message and message.get("role") in ("user", "assistant"):
+            messages.append(message)
+    return messages
+
+
+def conversation(transcript_path, prompt):
+    """대화 기록에서 사용자 말(출처 번호 순서)과 각 말 뒤에 보낸 글을 뽑고, 이번 말을 마지막 사용자 말로 붙인다.
+    도구 결과·환경 정보처럼 사용자가 쓰지 않은 user 항목(< 로 시작하는 글)은 뺀다. 질문 창은 예외다: 그 질문은 보낸 글,
+    그 답은 사용자 말이다(빼면 이미 답한 선택을 말마다 다시 묻는다).
+    기록이 없으면(경로가 비었거나 파일이 아직 없다) 첫 말이다. 있는데 읽지 못하면 실패다: 앞선 말 없이 조사하면 이미 답한 선택을
+    다시 묻게 된다."""
+    turns, sent, asked_ids = [], [], set()
+    try:
+        messages = transcript_events(transcript_path)
+    except OSError as exc:
+        raise ReaderFailed(f"대화 기록을 읽지 못했다({exc.__class__.__name__})")
+    for message in messages:
         content = message.get("content")
         parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content or [] if isinstance(p, dict)
                                                             and p.get("type") in ("text", "input_text", "output_text")]
         text = "\n".join(p for p in parts if p and not p.lstrip().startswith("<")).strip()
-        if not text:
-            continue
         if message["role"] == "user":
-            turns.append(text)
-            sent.append("")
-        elif sent:
+            text = text or answered_in(content if isinstance(content, list) else [], asked_ids)
+            if text:
+                turns.append(text)
+                sent.append("")
+            continue
+        asks = asked_in(content if isinstance(content, list) else [])
+        asked_ids.update(i for i, _ in asks)
+        text = "\n".join([text] + [q for _, qs in asks for q in qs]).strip()
+        if text and sent:
             sent[-1] = (sent[-1] + "\n" + text).strip()
     if not turns or turns[-1] != prompt.strip():
         turns.append(prompt.strip())
         sent.append("")
     return turns, sent
+
+
+def answered_after_prompt(transcript_path):
+    """마지막 사용자 말(직접 쓴 글) 뒤에 질문 창의 답을 받았는가. 받았으면 이번 말의 질문은 사용자가 봤다."""
+    asked_ids, answered = set(), False
+    for message in transcript_events(transcript_path):
+        content = message.get("content")
+        if message["role"] == "assistant":
+            asked_ids.update(i for i, _ in asked_in(content if isinstance(content, list) else []))
+        elif isinstance(content, str) or any(isinstance(p, dict) and p.get("type") == "text" and not str(p.get("text", "")).lstrip().startswith("<")
+                                             for p in content or []):
+            answered = False  # 새 사용자 말: 그 뒤의 답만 센다
+        elif answered_in(content, asked_ids):
+            answered = True
+    return answered
 
 
 def git(root, *args):
@@ -511,8 +560,13 @@ def gate():
     except (OSError, ValueError, AttributeError):
         return 0
     if asks:
+        try:
+            if answered_after_prompt(event.get("transcript_path")):  # 같은 말 안에서 질문 창으로 묻고 답을 받았다
+                return 0
+        except OSError:
+            pass
         reason = ("이번 말의 요구 조사가 사용자만 정할 것을 찾았고 사용자는 아직 보지 못했다. 이 말에서는 파일 쓰기와 셸 명령을 막는다"
-                  "(읽기는 Read·Grep·Glob). 이 목록을 그대로 묻고 답을 받는다(다음 말부터는 막지 않는다):\n" + "\n".join(f"{n}. {a}" for n, a in enumerate(asks, 1)))
+                  "(읽기는 Read·Grep·Glob). 이 목록을 사용자의 화면·장면 말로 풀어 질문 창으로 묻는다. 답을 받으면 이 말에서도 풀린다:\n" + "\n".join(f"{n}. {a}" for n, a in enumerate(asks, 1)))
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": reason}}, ensure_ascii=False))
     return 0
