@@ -348,11 +348,11 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([i["id"] for i in result["open"]], ["Q1"])
 
     # 쓰기 막기: 이번 말에 처음 생긴 "사용자만 정할 것"이 있으면 사용자에게 보이기 전에는 제품 파일을 쓰지 못한다
-    def gate(self, path, tool="Write", session="s1", **env):
+    def gate(self, path, tool="Write", session="s1", transcript="", **env):
         script = self.root / ".agents/skills/wf-ask/reader.py"
         tool_input = {"command": path} if tool == "Bash" else {"file_path": path if path.startswith("/") else str(self.root / path)}
         event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input, "cwd": str(self.root),
-                            "session_id": session})
+                            "session_id": session, "transcript_path": transcript})
         done = subprocess.run([sys.executable, "-I", str(script), "gate"], input=event, capture_output=True, text=True,
                               env={**self.env, **env}, cwd=self.root, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -392,6 +392,50 @@ class ReaderTest(unittest.TestCase):
         (self.root / "work/ask/reader.json").unlink(missing_ok=True)
         self.hook(prompt="날짜도 남겨 주세요", transcript=str(transcript))
         self.assertIsNone(self.gate("app.py"))
+
+    # 질문 창(Claude AskUserQuestion): 질문은 도구 호출(assistant tool_use), 답은 도구 결과(user tool_result)로 기록된다.
+    # 실측(2026-12-08 dt-admin 공연 리스트): 독자가 두 기록을 읽지 못해 이미 답한 선택을 말마다 다시 물었고,
+    # 같은 말에서 질문 창으로 답을 받아도 쓰기 보류가 풀리지 않아 세 말 동안 아무것도 고치지 못했다.
+    def question_box(self, ask, answer, tool_id="toolu_1"):
+        return ({"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": tool_id, "name": "AskUserQuestion",
+                     "input": {"questions": [{"question": ask, "header": "선택", "options": []}]}}]}},
+                {"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": tool_id, "content": f'The user answered: "{ask}"="{answer}". Read the answers carefully.'}]}})
+
+    def test_question_box_question_is_sent_and_its_answer_is_a_user_turn(self):
+        ask = open_row()["ask"]
+        transcript = self.tmp / "t.jsonl"
+        other = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x", "content": "파일 내용"}]}}
+        transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in (
+            {"type": "user", "message": {"role": "user", "content": TURN}}, *self.question_box(ask, "날짜도 남겨 주세요"), other)) + "\n")
+        turns, sent = reader.conversation(str(transcript), "진행")
+        self.assertEqual(turns[0], TURN)
+        self.assertIn(ask, sent[0])  # 질문 창의 질문은 보낸 글이다
+        self.assertIn("날짜도 남겨 주세요", turns[1])  # 답은 사용자 말이다(인용 근거가 된다)
+        self.assertNotIn("파일 내용", "\n".join(turns))  # 다른 도구 결과는 사용자 말이 아니다
+        self.assertEqual(turns[-1], "진행")
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
+        (self.root / "work/ask/reader.json").unlink(missing_ok=True)
+        self.hook(prompt="진행", transcript=str(transcript))
+        self.assertIsNone(self.gate("app.py"))  # 질문 창으로 이미 보인 질문으로 다음 말을 막지 않는다
+
+    def test_question_box_answer_releases_the_hold_in_the_same_turn(self):
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": TURN}}, ensure_ascii=False) + "\n")
+        self.hook(transcript=str(transcript))
+        self.assertEqual(self.gate("app.py", transcript=str(transcript))["permissionDecision"], "deny")
+        with transcript.open("a") as f:  # 같은 말 안에서 질문 창으로 묻고 답을 받았다
+            f.write("\n".join(json.dumps(e, ensure_ascii=False) for e in self.question_box(open_row()["ask"], "날짜도 남겨 주세요")) + "\n")
+        self.assertIsNone(self.gate("app.py", transcript=str(transcript)))
+        self.assertIsNone(self.gate("app.py", tool="Bash", transcript=str(transcript)))
+        with transcript.open("a") as f:  # 다음 말에서 새 질문이 생기면 앞 말의 답으로 풀지 않는다
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "다른 화면도 바꿔 주세요"}}, ensure_ascii=False) + "\n")
+        (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row(id="Q9", ask="다른 화면의 날짜도 남길까요?")]), ensure_ascii=False))
+        (self.root / "work/ask/reader.json").unlink(missing_ok=True)
+        self.hook(prompt="다른 화면도 바꿔 주세요", transcript=str(transcript))
+        self.assertEqual(self.gate("app.py", transcript=str(transcript))["permissionDecision"], "deny")
 
     def test_hold_belongs_to_this_session_and_this_turn(self):
         (self.tmp / "table.json").write_text(json.dumps(table(situations=[open_row()]), ensure_ascii=False))
