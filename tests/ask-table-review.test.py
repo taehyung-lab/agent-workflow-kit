@@ -2,7 +2,7 @@
 
 2026-11-26 접근권한 재현(f2·k1): 1.5 기준으로 '이름만 고쳐 저장하면 등록만 보낸다'로 정한 줄을, 구현자가 '조회도 보낸다'로 바꾸고
 그 결과로 검사를 고쳤다. 검토자는 구현자가 고른 증거만 받아 통과시켰다.
-→ 확정 줄은 검토자의 필수 조건이 되고, 일반 승인으로 보낸 추천이 아닌 결과를 고른 줄·답 앞에 보낸 글에 질문이 없는 줄·원문에 없는 답은
+→ 확정 줄은 검토자의 필수 조건이 되고, 기준 결과나 추천이 아닌 결과를 일반 승인으로 고른 줄·질문 없는 줄·사용자 말에 없는 답은
 검토 전에 돌려보낸다. 다른 요청의 표는 쓰지 않는다. 정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다.
 """
 import json
@@ -16,7 +16,6 @@ VERIFY = Path(__file__).resolve().parent.parent / ".agents/skills/wf-verify/veri
 
 REQUEST = "3차인증카드 규칙도 1.5와 같게 넣어주세요."
 QUESTION = "이름만 고쳐 저장할 때 조회도 보낼까요?"
-SENT = [f"표를 보여 드립니다. {QUESTION} 선택지는 등록만, 등록과 조회입니다. 추천: 등록만(1.5 와 같음)."]
 ROW = {"id": "f", "operation": "등록만 저장된 권한의 이름만 고쳐 저장", "result": "등록만", "state": "확정",
        "basis": {"kind": "기준", "quote": REQUEST, "where": "v1.5 submit"}, "reference": "등록만"}
 ANSWERED = dict(ROW, basis={"kind": "답", "quote": "진행해주세요"}, answer_turn=2, asked=QUESTION, recommended="등록만")
@@ -38,32 +37,29 @@ class AskTableReviewTest(unittest.TestCase):
         (self.root / "work/req1.txt").write_text(REQUEST + "\n")
         (self.root / "work/req2.txt").write_text("진행해주세요\n")
 
-    def prepare(self, *rows, request=REQUEST, sent=SENT):
-        table = {"request": request, "sent": sent, "rows": list(rows)}
+    def prepare(self, *rows, request=REQUEST):
+        table = {"request": request, "rows": list(rows)}
         (self.root / "work/ask/table.json").write_text(json.dumps(table, ensure_ascii=False))
         r = subprocess.run([sys.executable, str(VERIFY), "prepare", "--request", "work/req1.txt", "--request", "work/req2.txt", "--base", self.base],
                            cwd=self.root, capture_output=True, text=True)
         return r, json.loads(r.stdout.strip().splitlines()[-1])
 
-    def test_answers_that_do_not_follow_the_conversation_are_returned(self):
-        option_only = [f"표를 보여 드립니다. {QUESTION} 선택지는 등록만, 등록과 조회입니다."]
+    def test_answers_that_do_not_match_the_user_turns_are_returned(self):
         cases = {
-            "추천이 아닌 결과": (dict(ANSWERED, result="등록과 조회"), SENT),
-            "추천을 바꿔 적음": (dict(ANSWERED, result="등록과 조회", recommended="등록과 조회"), SENT),
-            "추천이 보낸 글과 다름": (dict(ANSWERED), [f"{QUESTION} 선택지는 등록만, 등록과 조회입니다. 추천: 등록과 조회."]),
-            "선택지로만 나온 결과": (ANSWERED, option_only),
-            "보낸 글에 질문 없음": (ANSWERED, ["표를 보여 드립니다. 추천대로 진행할까요? 추천: 등록만."]),
-            "빈 질문": (dict(ANSWERED, asked="  "), SENT),
-            "빈 답 인용": (dict(ANSWERED, basis={"kind": "답", "quote": ""}), SENT),
-            "원문에 없는 답": (dict(ANSWERED, basis={"kind": "답", "quote": "등록만 보내 주세요"}), SENT),
-            "답 턴 없음": ({k: v for k, v in ANSWERED.items() if k != "answer_turn"}, SENT),
+            "기준 결과를 일반 승인으로 바꿈": dict(ANSWERED, result="등록과 조회", recommended="등록과 조회"),
+            "추천이 아닌 결과를 일반 승인으로": dict(ANSWERED, reference=None, result="등록과 조회"),
+            "질문 없음": dict(ANSWERED, asked="  "),
+            "빈 답 인용": dict(ANSWERED, basis={"kind": "답", "quote": ""}),
+            "사용자 말에 없는 답": dict(ANSWERED, basis={"kind": "답", "quote": "등록만 보내 주세요"}),
+            "첫 요청을 답으로": dict(ANSWERED, answer_turn=1, basis={"kind": "답", "quote": REQUEST}),
+            "답 턴 없음": {k: v for k, v in ANSWERED.items() if k != "answer_turn"},
         }
-        for name, (row, sent) in cases.items():
+        for name, row in cases.items():
             with self.subTest(name):
-                r, result = self.prepare(row, sent=sent)
+                r, result = self.prepare(row)
                 self.assertEqual(result.get("state"), "returned", name + r.stdout + r.stderr)
 
-    def test_generic_approval_of_sent_recommendation_is_ready(self):
+    def test_generic_approval_of_the_recommendation_is_ready(self):
         r, result = self.prepare(ANSWERED)
         self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
 
@@ -76,10 +72,18 @@ class AskTableReviewTest(unittest.TestCase):
         self.assertNotIn("R1", required)
         self.assertIn("다른 요청의 표", result.get("ask_table", ""))
 
-    def test_representative_record_header_is_not_part_of_the_user_turn(self):
+    def test_map_copy_of_the_request_is_not_a_user_turn(self):
+        # 대표 기록은 첫 원문을 앞에 한 번 더 둔다: 그 사본을 턴으로 세면 2번째 사용자 말의 답이 어긋난다
         sys.path.insert(0, str(VERIFY.parent))
         import verify
-        self.assertEqual(verify._user_turn(f"(작업 지도 `## 기준` 에 옮겨 둔 요청 원문)\n{REQUEST}"), REQUEST)
+        (self.root / "work/ask/table.json").write_text(json.dumps({"request": REQUEST, "rows": [ANSWERED]}, ensure_ascii=False))
+        reader = type("Inputs", (), {"read": lambda self, path, role: Path(path).read_text()})()
+        requests = [f"(작업 지도 `## 기준` 에 옮겨 둔 요청 원문)\n{REQUEST}", REQUEST, "진행해주세요"]
+        lines, flips, _, _, note = verify.ask_table_conditions(self.root, reader, set(), requests)
+        self.assertEqual((flips, note), ([], None))
+        self.assertEqual(len(lines), 1)
+        lines, flips, _, _, note = verify.ask_table_conditions(self.root, reader, set(), requests[:1])
+        self.assertEqual(len(flips), 1)  # 사본만 있으면 첫 턴으로 쓰고, 답할 2번째 말이 없어 돌려보낸다
 
     def test_settled_row_becomes_required_condition(self):
         r, result = self.prepare(ROW)
