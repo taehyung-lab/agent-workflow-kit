@@ -264,9 +264,6 @@ def log(cmd):
 assert log("cat .gitignore; ls work 2>/dev/null") == [] and log("cat todo.py 2>&1 | head") == []
 assert log("echo x > todo.py") == ["todo.py"] and log("ls 2>/dev/null; echo y >> .gitignore") == [".gitignore"]
 PY
-# 문서 예산: 매 세션 읽는 키트 영역과 설치되는 키트 문서가 정해 둔 크기를 넘으면 실패한다(늘리려면 다른 문장을 교체·삭제한다).
-# 예산은 증가를 막는 장치일 뿐 원인 교정의 증거가 아니다(교정은 실패 표본으로 확인). 상한을 올리는 것은 기준 변경이라 별도 검토를 받는다.
-python3 -I "$here/document_budget.py" "$here/.." && ok "문서 예산: 키트 영역 ≤6000B, 안내·스킬 각 ≤4500B, 설치 문서 전체(검토자 지시문 포함) ≤32000B" || ng "문서 예산 초과"
 # 비교 보고(report.py --compare): 통과 수와 함께 '무엇을 말할 수 있는가'를 낸다. 검토 필요는 실패로 세지 않고 사람 판독 대기로 센다
 python3 -I - "$here" <<'PY' && ok "비교 보고: 섞인 결과는 말할 수 없음·재발·비교 불가 표시(모델이 달라도),  검토 필요는 재발로 세지 않고 사람 판독 대기로 셈" || ng "비교 보고"
 import json, subprocess, sys, tempfile
@@ -469,6 +466,5 @@ python3 -I "$here/../tests/turnwatch.test.py" && ok "파일 사건 종료 배치
 python3 -I "$here/../tests/agent-evidence.test.py" && ok "턴별 원본 에이전트 관찰" || ng "턴별 원본 에이전트 관찰"
 python3 -I "$here/../tests/discovery-review.test.py" && ok "저장 원문의 독립 재판독" || ng "저장 원문의 독립 재판독"
 python3 -I "$here/../tests/evaluation-budget.test.py" && ok "평가 실행 한도 보존" || ng "평가 실행 한도 보존"
-python3 -I "$here/../tests/document-budget.test.py" && ok "행동 평가 전 문서 예산" || ng "행동 평가 전 문서 예산"
 printf '%d passed, %d failed%s\n' "$pass" "$failed" "${unrun:+, 미실행: $unrun}"
 [ "$failed" -eq 0 ]

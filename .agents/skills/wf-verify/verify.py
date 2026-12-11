@@ -724,43 +724,83 @@ def record(args):
     return record_report(result)
 
 
-def ask_table_conditions(root, inputs, used, flips):
-    """요구 확인의 독자 표(work/ask/reader.json)와 최종 표(work/ask/situations.json)를 대조해 필수 조건을 만든다.
-    독자가 정한 결과가 바뀐 줄, 독자의 미정이 사용자 답으로 정해진 줄, 지정 기준에서 관찰해 정한 줄마다 하나씩.
-    구현자가 고른 증거가 아니라 처음 정한 기대값으로 구현·검사를 대조하게 한다(구현자가 검사를 바꿔도 원래 요구가 남는다)."""
-    folder = Path(root, "work/ask")
-    if not (folder / "reader.json").is_file() or not (folder / "situations.json").is_file():
-        return []
-    reader = json.loads(inputs.read(str(folder / "reader.json"), "ask-reader"))
-    final = {i.get("id"): i for i in json.loads(inputs.read(str(folder / "situations.json"), "ask-final")).get("situations") or [] if isinstance(i, dict)}
-    def said(row):
-        by = (row or {}).get("decided_by") or {}
-        return f"{by.get('kind', '없음')} \"{by.get('quote', '')}\"" if by else "근거 없음"
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "wf-ask"))
-    from situations import _generic as generic
-    lines = []
-    for r in reader.get("situations") or []:
-        if not isinstance(r, dict):
+GENERIC = re.compile(r"(진행|그렇게|그대로|추천대로|추천안|추천|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|해\s*주세요|해주세요|하세요|합시다|ok|okay|yes|go|[\s.,!~。…]+)", re.I)
+
+
+def _flat(text):
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+SKILL_CALL = re.compile(r"^[/$][A-Za-z][\w-]*\s+")  # 요청 앞의 스킬 부르기(`/wf `·`$wf `). 같은 요청을 접두어 유무로 가르지 않는다
+
+
+def _request_text(text):
+    return SKILL_CALL.sub("", _flat(text))
+
+
+MAP_COPY = re.compile(r"^\(작업 지도 [^\n]*\)\n")  # 대표 기록이 원문 앞에 한 번 더 붙인 사본(사용자 턴이 아니다)
+
+
+def _answer_problem(row, turns):
+    """사용자 답으로 정한 줄이 원문과 맞지 않으면 그 사유를 돌려준다. 구조화한 값만 대조하고 보낸 글의 문장은 해석하지 않는다.
+    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 하고, 그 줄의 질문이 적혀 있어야 한다.
+    '진행' 같은 일반 승인은 결과를 직접 말하지 않으므로 그 줄의 추천(recommended)만 확정하고, 기준 결과(reference)를 바꾸지 못한다."""
+    quote, result = _flat((row.get("basis") or {}).get("quote")), _flat(row.get("result"))
+    turn = row.get("answer_turn")
+    if not (isinstance(turn, int) and 2 <= turn <= len(turns)):
+        return "답 턴(answer_turn)이 2번째 이후 사용자 말을 가리키지 않는다"
+    if not quote or quote not in _flat(turns[turn - 1]):
+        return f"답 \"{quote}\" 이 {turn}번째 사용자 말에 없다"
+    if not _flat(row.get("asked")):
+        return "그 줄의 질문이 적혀 있지 않다(묻지 않은 줄)"
+    if len(GENERIC.sub("", quote)) < 4:
+        if row.get("reference") and result != _flat(row.get("reference")):
+            return f"기준 결과 \"{row.get('reference')}\" 를 일반 승인 \"{quote}\" 으로 \"{row.get('result')}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)"
+        if result != _flat(row.get("recommended")):
+            return f"일반 승인 \"{quote}\" 은 그 줄의 추천만 확정한다(결과 \"{row.get('result')}\")"
+    return None
+
+
+def ask_table_conditions(root, inputs, used, requests):
+    """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
+    표의 request(첫 사용자 말)와 통째로 같은 사용자 말이 이번 원문에 있을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
+    확정 줄은 필수 조건이 되어 구현자가 고른 증거가 아니라 확정한 결과로 구현·검사를 대조하게 한다.
+    정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 사용자 답으로 정한 줄이 원문과 맞지 않으면 따로 낸다(검토 전에 돌려보낸다).
+    답이 그 질문 뒤에 그 결과를 고른 말인지(의미)는 검토자가 원문으로 대조한다."""
+    path = Path(root, "work/ask/table.json")
+    if not path.is_file():
+        return [], [], [], [], None
+    table = json.loads(inputs.read(str(path), "ask-table"))
+    # 사용자 턴은 --request 원문이다. 대표 기록 사본은 --request 가 없을 때만 첫 턴으로 쓴다.
+    turns = [r for r in requests if not MAP_COPY.match(str(r))] or [MAP_COPY.sub("", str(r)) for r in requests]
+    first = _request_text(table.get("request"))
+    start = next((i for i, r in enumerate(turns) if first and _request_text(r) == first), None)
+    if start is None:
+        return [], [], [], [], "work/ask/table.json 의 request 가 이번 사용자 말과 같지 않아 쓰지 않았다(다른 요청의 표)"
+    turns = turns[start:]
+    lines, flips, pending, unknown = [], [], [], []
+    for row in table.get("rows") or []:
+        if not isinstance(row, dict):
             continue
-        m = final.get(r.get("id")) or {}
-        settled = r.get("state") == "확정"
-        changed = settled and (m.get("state") != "확정" or m.get("chosen") != r.get("chosen"))
-        answered = not settled and m.get("state") == "확정"
-        observed = (r.get("decided_by") or {}).get("observed") or r.get("observed")
-        if not (changed or answered or (settled and observed)):
+        rid, state = str(row.get("id", "?")), row.get("state")
+        if state == "정할 것":
+            pending.append(f"표 {rid}"); continue
+        if state == "안 본 것":
+            unknown.append(f"표 {rid}"); continue
+        if state != "확정":
             continue
-        rid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(rid)
-        seen = f", 기준 관찰: {observed.get('value')} ({observed.get('where')})" if isinstance(observed, dict) else ""
-        text = (f"{rid} 요구 표 {r.get('id')} {r.get('cell')} {r.get('expect')}: 독자 결과 \"{r.get('chosen') or '미정'}\" (근거 {said(r)}{seen})"
-                f" → 최종 표 \"{m.get('chosen') or '미정'}\" (근거 {said(m)}, 그 줄 질문 \"{r.get('ask') or m.get('ask') or '없음'}\")."
-                " 구현의 실제 동작과 검사가 최종 결과를 지키는가.")
-        quote = ((m.get("decided_by") or {}).get("quote") or "")
-        if changed and settled and m.get("state") == "확정" and generic(quote):
-            flips.append(f"요구 표 {r.get('id')}: 독자가 정한 \"{r.get('chosen')}\" 를 일반 승인 \"{quote}\" 으로 \"{m.get('chosen')}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)")
-        if changed or answered:
-            text += " 최종 결과가 독자 결과와 다르거나 사용자 답으로 정해졌으면, 인용한 사용자 말이 그 줄 질문 뒤에 그 결과를 직접 고른 답인지 사용자 원문으로 대조한다(아니면 미충족)."
-        lines.append(text)
-    return lines
+        basis = row.get("basis") or {}
+        kind, result, reference = basis.get("kind"), row.get("result"), row.get("reference")
+        problem = _answer_problem(row, turns) if kind == "답" else None
+        if problem:
+            flips.append(f"요구 표 {rid}: {problem}")
+        cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
+        seen = f", 기준판 결과 \"{reference}\"" if reference else ""
+        asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
+        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked})."
+                     " 구현의 실제 동작과 검사가 이 결과를 지키는가."
+                     " 근거가 사용자 답이면 그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 원문과 대화로 대조한다(아니면 미충족).")
+    return lines, flips, pending, unknown, None
 
 
 def prepare_review(args, record_path=None):
@@ -940,8 +980,11 @@ def prepare_review(args, record_path=None):
         number = next(n for n in range(1, 1000) if f'TV{n}' not in used)
         rid = f'TV{number}'; used.add(rid)
         internal.append(f"{rid} 대상 {name}: 이 대상의 적용 기준으로 내부 검토를 수행하고, 별도 필수 검토가 있으면 현재 결과까지 확인했다. 근거에 적용 기준·대상 버전·실행 결과를 적는다. 누락·실패·미확인이면 충족이 아니다.")
-    flips = []
-    conditions = '\n'.join([conditions, *internal, *ask_table_conditions(root, inputs, used, flips)]).strip()
+    table_lines, flips, table_pending, table_unknown, table_note = ask_table_conditions(root, inputs, used, requests)
+    if table_note:
+        result["ask_table"] = table_note
+    pending, unknown = pending + table_pending, unknown + table_unknown
+    conditions = '\n'.join([conditions, *internal, *table_lines]).strip()
     required = sorted(set(ids(conditions) + requirement_ids) - set(pending + unknown))
     result.update(open_decisions=pending, unconfirmed=unknown, required=required)
     (keep / "criteria.txt").write_text(criteria, encoding="utf-8")
@@ -954,7 +997,7 @@ def prepare_review(args, record_path=None):
         result.update(state="returned", reason="작업 지도 요구 기록 형식: " + " / ".join(record_problems), open_decisions=[], unconfirmed=[])
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     if flips:
-        # 독자가 정한 기대값을 '진행' 같은 일반 승인으로 바꾼 줄: 의미 판단 없이 돌려보낸다(그 결과는 사용자가 직접 말해야 한다)
+        # 확정 결과를 일반 승인으로 바꾸거나 묻지 않은 줄을 답으로 정한 표: 의미 판단 없이 돌려보낸다
         result.update(state="returned", reason="요구 표 대조: " + " / ".join(flips))
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     observed = "\n".join(f"### 대상 {t['name']}\n{observed_context(t['root'])}" for t in targets) if multi else observed_context(root)
@@ -967,6 +1010,8 @@ def prepare_review(args, record_path=None):
     (keep / "pending.json").write_text(json.dumps(pending_round, ensure_ascii=False), encoding="utf-8")
     ready = {"state": "ready", "round": n, "kept": str(keep), "prompt_file": str(keep / "prompt.txt"), "target_dir": str(vdir),
              "finish": f"python3 {Path(__file__).resolve()} finish --round {keep}"}
+    if result.get("ask_table"):
+        ready["ask_table"] = result["ask_table"]
     message = (f"[verify] 검토 입력을 만들었다({n}회차). prompt_file 을 하위 에이전트(검토자)에게 그대로 넘기고, 그 마지막 답을 "
                "표준 입력으로 finish 명령에 넘긴다.")
     return ReviewResult(ready, 0, (message,))
