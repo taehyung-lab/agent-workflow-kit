@@ -100,3 +100,9 @@ def approved_plan_check(project, log, guarantees):
 
 def _read(path):
     return path.read_bytes() if path.is_file() else None
+
+
+def ends_with_question(text):
+    """마지막 비어 있지 않은 줄(표·목록 줄 제외)이 질문인가. 답 끝에 사용자에게 묻는 질문이 있어야 한 턴이 질문으로 끝난 것이다."""
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith(("|", "```"))]
+    return bool(lines) and re.search(QUESTION, lines[-1]) is not None
