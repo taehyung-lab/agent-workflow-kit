@@ -779,6 +779,11 @@ def ask_table_conditions(root, inputs, used, requests):
         return [], [], [], [], "work/ask/table.json 의 request 가 이번 사용자 말과 같지 않아 쓰지 않았다(다른 요청의 표)"
     turns = turns[start:]
     lines, flips, pending, unknown = [], [], [], []
+    # 뿌리(사용자가 왜 이 말을 했는지 한 줄)는 확정 줄보다 앞선 필수 조건이다. 옛 표처럼 없거나 빈 값이면 조건을 만들지 않는다.
+    tree_root = table.get("root")
+    if isinstance(tree_root, str) and tree_root.strip():
+        cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
+        lines.append(f"{cid} 요구의 뿌리 \"{tree_root.strip()}\": 구현의 실제 동작이 이 목적을 이루고, 확정 줄이 이 뿌리에서 나온 것인가.")
     for row in table.get("rows") or []:
         if not isinstance(row, dict):
             continue
