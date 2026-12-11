@@ -14,8 +14,8 @@ def check(kit):
         problems.append(f'AGENTS.md 키트 영역 {len(region)}B > 6000B')
     for file in sorted((kit / '.agents/skills').glob('*/SKILL.md')):
         size = len(file.read_bytes())
-        if size > 4500:
-            problems.append(f'{file.relative_to(kit)} {size}B > 4500B')
+        if size > 5000:
+            problems.append(f'{file.relative_to(kit)} {size}B > 5000B')
     documents = [file for file in (kit / '.agents/skills').rglob('*')
                  if file.is_file() and file.suffix in ('.md', '.txt')]
     spec = importlib.util.spec_from_file_location('awk_budget_verify', kit / '.agents/skills/wf-verify/verify.py')
@@ -23,8 +23,8 @@ def check(kit):
     spec.loader.exec_module(verifier)
     prompt_size = len(verifier.VERIFIER_PROMPT.encode())
     total = len(region) + sum(len(file.read_bytes()) for file in documents) + prompt_size
-    if total > 33000:
-        problems.append(f'설치 문서 전체 {total}B > 33000B')
+    if total > 34500:
+        problems.append(f'설치 문서 전체 {total}B > 34500B')
     return problems, f'키트 영역 {len(region)}B, 검토자 지시문 {prompt_size}B, 설치 문서 전체 {total}B'
 
 

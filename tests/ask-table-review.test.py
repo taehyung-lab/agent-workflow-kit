@@ -72,6 +72,17 @@ class AskTableReviewTest(unittest.TestCase):
         self.assertNotIn("R1", required)
         self.assertIn("다른 요청의 표", result.get("ask_table", ""))
 
+    def test_skill_call_prefix_is_the_same_request(self):
+        # 2026-12-11 v5 실행: 첫 말은 '/wf …'(Codex '$wf …')인데 Claude 는 접두어를 떼고, Codex 는 붙여 표에 적었다.
+        # 같은 요청의 표가 '다른 요청의 표'로 버려지면 확정 줄이 검토 조건에서 소리 없이 빠진다.
+        for said, recorded in [(f"/wf {REQUEST}", REQUEST), (f"$wf {REQUEST}", f"$wf {REQUEST}"), (REQUEST, f"/wf {REQUEST}")]:
+            with self.subTest(said=said, recorded=recorded):
+                (self.root / "work/req1.txt").write_text(said + "\n")
+                r, result = self.prepare(ROW, request=recorded)
+                self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
+                required = json.loads((Path(result["kept"]) / "pending.json").read_text())["required"]
+                self.assertIn("R1", required, result.get("ask_table", ""))
+
     def test_map_copy_of_the_request_is_not_a_user_turn(self):
         # 대표 기록은 첫 원문을 앞에 한 번 더 둔다: 그 사본을 턴으로 세면 2번째 사용자 말의 답이 어긋난다
         sys.path.insert(0, str(VERIFY.parent))

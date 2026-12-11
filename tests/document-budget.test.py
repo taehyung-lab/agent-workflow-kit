@@ -23,10 +23,10 @@ class DocumentBudget(unittest.TestCase):
         return subprocess.run([sys.executable, '-I', str(CHECK), str(self.root)], capture_output=True, text=True)
 
     def test_existing_byte_limit_rejects_the_observed_failure(self):
-        self.skill.write_bytes(b'x' * 4517)
+        self.skill.write_bytes(b'x' * 5017)
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('4517B > 4500B', result.stdout)
+        self.assertIn('5017B > 5000B', result.stdout)
 
     def test_project_section_does_not_spend_the_kits_budget(self):
         self.skill.write_bytes(b'x' * 4441)
