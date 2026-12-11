@@ -43,7 +43,7 @@ bash evals/run.sh clear-change,explain-only,contract-export HEAD codex 1   # 사
 | `run.sh` → `run.py` | `run.sh` 는 진입점이고 본체는 `run.py` 다: 턴 보내기, 독립 검증 루프, 외부 장애 분류, 결과 파일 남기기 |
 | `session.py` | 키트 커밋을 설치한 새 프로젝트 만들기와 하네스 세션(첫 턴·이어 가기·검토자 세션). Claude·Codex 의 차이(명령줄, Codex 임시 홈·훅/프로젝트 신뢰·네트워크 옵션, 제한 시간, 세션 id)는 이 파일의 두 어댑터에만 있다. `session.py review`·`goalflow/setup.py`·`goalflow/compare.py`·`flowtest.py`·`sandboxtest.py` 도 이것을 쓴다 |
 | `result.py` | 한 번의 실행에서 관찰한 사실을 받아 `meta.json` 을 만들고, 판정 검사의 종료 코드·첫 낱말로 PASS·FAIL·REVIEW·UNVERIFIED 를 정한다(`run.py` 와 `rejudge.py` 가 같은 함수를 쓴다) |
-| `chaintest.py` | 단계 표·파일·링크·규칙 번호·제목이 실제로 존재하는지 확인한다. 실행 조건의 의미 일치는 이 검사로 증명하지 않는다. 작업 경로는 아래 행동 사례, 검토 인계는 `tests/work.test.py`와 `flowtest.py`가 확인한다 |
+| `chaintest.py` | `wf` 의 단계 순서와 AGENTS.md 안내 순서가 같은지, 단계 파일·링크·규칙 번호·제목이 실제로 존재하는지 확인한다. 실행 조건의 의미 일치는 이 검사로 증명하지 않는다. 작업 경로는 아래 행동 사례, 검토 인계는 `tests/work.test.py`와 `flowtest.py`가 확인한다 |
 | `transcript.py` · `observe.py` | 두 하네스의 기록 형식은 `transcript.py`가 읽고 `observe.py`가 관찰 범위를 정한다. `agent_evidence`는 지정 턴·단계의 실제 생성·실행 결과·평문 반환과 원본 해시·행 범위를 보존한다. 원본 누락·손상·반환 미확인은 사건 없음과 구별한다 |
 | `budget.py` | 명시한 승인 근거·한도·평가 시작·CLI 시간 예약과 실측을 보존한다. 실제 권한과 승인 의미 판단은 호출자가 소유한다 |
 
