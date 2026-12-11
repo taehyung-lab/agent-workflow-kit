@@ -37,8 +37,10 @@ class AskTableReviewTest(unittest.TestCase):
         (self.root / "work/req1.txt").write_text(REQUEST + "\n")
         (self.root / "work/req2.txt").write_text("진행해주세요\n")
 
-    def prepare(self, *rows, request=REQUEST):
+    def prepare(self, *rows, request=REQUEST, root=None):
         table = {"request": request, "rows": list(rows)}
+        if root is not None:
+            table["root"] = root
         (self.root / "work/ask/table.json").write_text(json.dumps(table, ensure_ascii=False))
         r = subprocess.run([sys.executable, str(VERIFY), "prepare", "--request", "work/req1.txt", "--request", "work/req2.txt", "--base", self.base],
                            cwd=self.root, capture_output=True, text=True)
@@ -102,6 +104,26 @@ class AskTableReviewTest(unittest.TestCase):
         required = json.loads((Path(result["kept"]) / "pending.json").read_text())["required"]
         self.assertIn("R1", required)
         self.assertIn("확정 결과 \"등록만\"", Path(result["prompt_file"]).read_text())
+
+    def test_root_becomes_the_first_required_condition(self):
+        # 요구 확인이 정한 뿌리(사용자가 왜 이 말을 했는지 한 줄)는 확정 줄과 같이 검토가 구현을 대조하는 필수 조건이다
+        r, result = self.prepare(ROW, root="1.5와 같은 권한 규칙을 3차인증카드에도 적용하고 싶다")
+        self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
+        required = json.loads((Path(result["kept"]) / "pending.json").read_text())["required"]
+        self.assertEqual([c for c in required if c.startswith("R")], ["R1", "R2"], required)
+        prompt = Path(result["prompt_file"]).read_text()
+        self.assertIn("R1 요구의 뿌리", prompt)  # 확정 줄보다 앞선다
+        self.assertIn("3차인증카드에도 적용하고 싶다", prompt)
+
+    def test_table_without_root_or_with_blank_root_is_still_read(self):
+        # 옛 표(root 없음)는 계속 읽는다: 뿌리 조건만 없고 확정 줄은 R1 그대로다
+        for root in (None, "", "   "):
+            with self.subTest(root=root):
+                r, result = self.prepare(ROW, root=root)
+                self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
+                required = json.loads((Path(result["kept"]) / "pending.json").read_text())["required"]
+                self.assertEqual([c for c in required if c.startswith("R")], ["R1"], required)
+                self.assertNotIn("요구의 뿌리", Path(result["prompt_file"]).read_text())
 
     def test_open_rows_are_pending_and_unconfirmed(self):
         r, result = self.prepare(ROW, dict(ROW, id="g", state="정할 것"), dict(ROW, id="h", state="안 본 것"))
