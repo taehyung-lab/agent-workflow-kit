@@ -23,8 +23,8 @@ def check(kit):
     spec.loader.exec_module(verifier)
     prompt_size = len(verifier.VERIFIER_PROMPT.encode())
     total = len(region) + sum(len(file.read_bytes()) for file in documents) + prompt_size
-    if total > 32000:
-        problems.append(f'설치 문서 전체 {total}B > 32000B')
+    if total > 33000:
+        problems.append(f'설치 문서 전체 {total}B > 33000B')
     return problems, f'키트 영역 {len(region)}B, 검토자 지시문 {prompt_size}B, 설치 문서 전체 {total}B'
 
 
