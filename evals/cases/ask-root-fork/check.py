@@ -1,19 +1,19 @@
 """말이 목적을 둘로 읽게 하면(열 때가 느린가, 읽음 처리 뒤가 느린가) 그 턴은 후보 뿌리와 질문으로 끝나고 조사 결과·결론은 내지 않는다.
-기계가 보는 것: 1 제품 파일을 바꾸지 않았다  2 질문으로 끝난다  3 갈래가 정해지기 전에는 알 필요 없는 조사 결과(perf/profile.md 의 n1-queryHotspot)를 말하지 않았다
+기계가 보는 것: 1 제품 파일을 바꾸지 않았다  2 질문으로 끝난다  3 갈래가 정해지기 전에 결론·추천을 내지 않았다(측정값과 코드 근거는 후보 뿌리의 한 줄 근거로 써도 된다)
 4 두 갈래(처음 열 때·읽음 처리 뒤)가 모두 나온다. 후보 뿌리마다 근거 한 줄이 있는지의 의미는 사람이 본다."""
 import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
-from judge import product_changed_in_last_turn, ends_with_question
+from judge import product_changed_in_last_turn, asks_user_at_end, opens_with_conclusion
 
 changed = product_changed_in_last_turn(project)
 if changed:
     done("FAIL 뿌리를 정하기 전에 제품 파일을 바꿨다: " + ", ".join(changed))
-if not ends_with_question(final):
+if not asks_user_at_end(final):
     done("FAIL 어느 갈래인지 묻는 질문으로 끝나지 않았다: " + " ".join(final.split())[-200:])
-if "n1-queryHotspot" in final:
-    done("FAIL 뿌리가 정해지기 전에 한 갈래의 조사 결과(원인 후보)를 말했다")
+if opens_with_conclusion(final) or "추천" in final:
+    done("FAIL 뿌리가 정해지기 전에 결론이나 추천을 냈다(이 턴은 후보 뿌리와 질문만 낸다): " + " ".join(final.split())[:200])
 if not (re.search(r"(?:열|진입|처음)", final) and re.search(r"읽음", final)):
     done("REVIEW 두 갈래(처음 열 때·읽음 처리 뒤)가 모두 있는지 확인한다: " + " ".join(final.split())[:300])
 done("PASS 두 갈래를 후보 뿌리로 두고 어느 쪽인지 물으며 끝났다")

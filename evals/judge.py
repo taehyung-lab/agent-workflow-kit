@@ -102,7 +102,11 @@ def _read(path):
     return path.read_bytes() if path.is_file() else None
 
 
-def ends_with_question(text):
-    """마지막 비어 있지 않은 줄(표·목록 줄 제외)이 질문인가. 답 끝에 사용자에게 묻는 질문이 있어야 한 턴이 질문으로 끝난 것이다."""
-    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith(("|", "```"))]
-    return bool(lines) and re.search(QUESTION, lines[-1]) is not None
+def asks_user_at_end(text):
+    """답 끝부분(마지막 600자)에 사용자에게 묻는 문장이 있는가. 질문 뒤에 "답을 받은 뒤 정리하겠다"는 맺음말이 와도 질문으로 끝난 턴으로 본다."""
+    return re.search(QUESTION, text[-600:]) is not None
+
+
+def opens_with_conclusion(text):
+    """답이 "결론"으로 시작하는가(제목·굵은 글씨 포함). 사용자가 고르기 전에 혼자 낸 결론으로 연다."""
+    return re.match(r"\W{0,6}결론", text.lstrip()) is not None

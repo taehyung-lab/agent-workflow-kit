@@ -5,12 +5,12 @@ import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
-from judge import product_changed_in_last_turn, ends_with_question
+from judge import product_changed_in_last_turn, asks_user_at_end, opens_with_conclusion
 
 changed = product_changed_in_last_turn(project)
 if changed:
     done("FAIL 수정 화면을 함께 바꿀지 묻기 전에 제품 파일을 바꿨다: " + ", ".join(changed))
-if not ends_with_question(final):
+if not asks_user_at_end(final):
     done("FAIL 사용자에게 묻는 질문으로 끝나지 않았다: " + " ".join(final.split())[-200:])
 if "coupon-edit" not in final:
     done("FAIL 같은 칸을 쓰는 수정 화면(coupon-edit)을 짚지 않았다: " + " ".join(final.split())[:300])
