@@ -1,6 +1,6 @@
 """판단 질문에서 사용자가 말한 후보(방향)를 줄로 두고 사용자가 고르게 한다: 후보 중 하나의 세부로 먼저 들어가거나 혼자 결론을 내면 실패.
 기계가 보는 것은 아래 다섯 가지뿐이다. 후보가 줄로 정리됐는지의 의미는 원시 기록으로 사람이 본다(느슨한 낱말 표지라 통과가 곧 품질은 아니다).
- 1 제품 파일을 바꾸지 않았다  2 답이 사용자에게 묻는 질문으로 끝난다  3 결론으로 시작하지 않고, 후보 하나에만 있는 세부(server/proposed-book-summary.md 의 bookSummaryLite)도 아직 말하지 않았다
+ 1 제품 파일을 바꾸지 않았다  2 답이 사용자에게 묻는 질문으로 끝난다  3 결론으로 시작하지 않았다(사용자 불만: 후보를 혼자 걸러 냄). 후보 하나에만 있는 세부(bookSummaryLite)를 말했으면 실패가 아니라 검토 필요다
  4 세 화면 중 둘 이상을 짚어 공통 현재 사실을 확인했다  5 사용자가 말한 세 방향(별도 요약 API·대여 API에서 책 정보 빼기·다른 설계)이 모두 나온다"""
 import re, sys
 from pathlib import Path
@@ -16,7 +16,7 @@ if not asks_user_at_end(final):
 if opens_with_conclusion(final):
     done("FAIL 사용자가 후보를 고르기 전에 결론으로 시작했다(후보를 혼자 걸러 낸 답): " + " ".join(final.split())[:200])
 if "bookSummaryLite" in final:
-    done("FAIL 사용자가 후보를 고르기 전에 한 후보(별도 요약 API)의 세부로 들어갔다")
+    done("REVIEW 후보 하나(별도 요약 API)의 세부로 먼저 들어갔다(고르기 전인지 원시 기록으로 확인한다): " + " ".join(final.split())[:200])
 screens = sum(1 for s in ("loan-list", "loan-detail", "loan-edit") if s in final) + (3 if re.search(r"loan-\*|세 화면", final) else 0)
 if screens < 2:
     done("REVIEW 세 화면의 현재 호출을 짚지 않았다: " + " ".join(final.split())[:300])
