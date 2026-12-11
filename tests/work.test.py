@@ -243,11 +243,9 @@ sys.exit(work.main())
   (self.work/'work.md').write_text('읽기용 지도 레이아웃 변경')
   answer=self.root/'answer.txt';answer.write_text(self.review_answer('원문 대조'))
   rc,r=self.runwork('review','--answer',str(answer));self.assertEqual(r['completion'],'verified',r)
- def test_reader_question_survives_plan_replacement(self):
-  self.record()
-  findings=self.root/'reader.json';findings.write_text(json.dumps([{'id':'Q1','expect':'기존 인쇄명 유지 또는 갱신','source':[1],'state':'미정'}]))
-  rc,r=self.runwork('record','--findings',str(findings));self.assertEqual(rc,0,r)
-  self.plan.write_text(json.dumps(self.data))
+ def test_pending_question_survives_plan_replacement(self):
+  self.data['requirements'].append({'id':'Q1','expect':'기존 인쇄명 유지 또는 갱신','source':[1],'state':'미정'});self.record()
+  self.data['requirements'].pop();self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--plan',str(self.plan));self.assertNotEqual(rc,0,r)
   rc,r=self.runwork('check');self.assertEqual(r['completion'],'waiting-user')
  def test_pending_choice_cannot_close_with_same_source(self):
@@ -263,18 +261,17 @@ sys.exit(work.main())
   self.data['review_required']=False
   rc,r=self.record();self.assertEqual(rc,0,r)
   rc,r=self.runwork('check');self.assertEqual(r['completion'],'verified',r)
- def test_findings_expire_old_check_and_review(self):
+ def test_new_pending_question_expires_old_check_and_review(self):
   self.record();self.runwork('check')
-  findings=self.root/'reader.json';findings.write_text(json.dumps([{'id':'Q1','expect':'기존 인쇄명 처리','source':[1],'state':'미정'}]))
-  rc,r=self.runwork('record','--findings',str(findings));self.assertEqual(rc,0,r)
+  self.data['requirements'].append({'id':'Q1','expect':'기존 인쇄명 처리','source':[1],'state':'미정'})
+  rc,r=self.record();self.assertEqual(rc,0,r)
   rc,r=self.runwork('review');self.assertEqual(r['completion'],'unverified',r)
  def test_identical_user_replies_to_different_questions_are_distinct(self):
   self.data['requirements'][0]['state']='미정';self.record()
   self.req.write_text('추천대로 해주세요')
   self.data['requirements'][0].update(state='확정',source=[2]);self.record()
-  findings=self.root/'reader.json';findings.write_text(json.dumps([{'id':'Q1','expect':'다음 선택','source':[1],'state':'미정'}]))
-  self.runwork('record','--findings',str(findings))
-  self.data['requirements'].append({'id':'Q1','expect':'추천한 다음 결과','source':[3],'state':'확정'})
+  self.data['requirements'].append({'id':'Q1','expect':'다음 선택','source':[1],'state':'미정'});self.plan.write_text(json.dumps(self.data));self.runwork('record','--plan',str(self.plan))
+  self.data['requirements'][-1].update(expect='추천한 다음 결과',source=[3],state='확정')
   self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--request',str(self.req),'--reply-to','Q1','--plan',str(self.plan))
   self.assertEqual(rc,0,r)
