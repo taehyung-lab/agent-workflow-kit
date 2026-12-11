@@ -727,24 +727,50 @@ def record(args):
 GENERIC = re.compile(r"(진행|그렇게|그대로|추천대로|추천안|추천|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|해\s*주세요|해주세요|하세요|합시다|ok|okay|yes|go|[\s.,!~。…]+)", re.I)
 
 
+def _flat(text):
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _user_turn(text):
+    """검토 입력의 원문 한 건을 사용자가 보낸 말로 되돌린다(대표 기록이 앞에 붙인 안내 줄을 뗀다)."""
+    return _flat(re.sub(r"^\(작업 지도 [^\n]*\)\n", "", str(text)))
+
+
+def _answer_problem(row, turns, sent):
+    """사용자 답으로 정한 줄이 실제 대화 순서와 맞지 않으면 그 사유를 돌려준다.
+    답은 answer_turn 번째 사용자 말에 있어야 하고, 그 바로 앞에 보낸 글에 그 줄의 질문이 있어야 한다.
+    '진행' 같은 일반 승인은 그 글이 '추천'이라고 밝힌 결과만 확정한다(질문의 선택지로만 나온 결과는 추천이 아니다)."""
+    quote, asked, recommended = _flat((row.get("basis") or {}).get("quote")), _flat(row.get("asked")), _flat(row.get("recommended"))
+    turn = row.get("answer_turn")
+    if not (isinstance(turn, int) and 2 <= turn <= len(turns) and turn - 2 < len(sent) and _flat(sent[turn - 2])):
+        return "답 턴(answer_turn)이 없거나 그 앞에 보낸 글이 없다"
+    message = _flat(sent[turn - 2])
+    if not quote or quote not in _user_turn(turns[turn - 1]):
+        return f"답 \"{quote}\" 이 {turn}번째 사용자 말에 없다"
+    if not asked or asked not in message:
+        return "그 줄의 질문이 답 앞에 보낸 글에 없다(묻지 않은 줄)"
+    if len(GENERIC.sub("", quote)) < 4:
+        said = recommended and re.search(r"추천[^.?!]*?" + re.escape(recommended), message)
+        if not said or _flat(row.get("result")) != recommended:
+            return f"일반 승인 \"{quote}\" 은 보낸 글이 추천한 결과만 확정한다(결과 \"{row.get('result')}\")"
+    return None
+
+
 def ask_table_conditions(root, inputs, used, requests):
     """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
-    표의 request(첫 사용자 말)가 이번 원문에 있을 때만 쓴다(끝난 작업의 표가 다음 요청에 섞이지 않게).
+    표의 request(첫 사용자 말)가 이번 원문의 어느 사용자 말과 통째로 같을 때만 쓴다(끝난 작업의 표가 다음 요청에 섞이지 않게).
     확정 줄은 필수 조건이 되어 구현자가 고른 증거가 아니라 확정한 결과로 구현·검사를 대조하게 한다.
-    정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 사용자 답으로 정한 줄은 답 턴(answer_turn)의 원문에 인용이 있고,
-    바로 앞에 보낸 글(sent)에 그 줄의 질문이 있어야 한다. '진행' 같은 일반 승인은 그 글에 보낸 추천(recommended)만 확정한다.
-    어기는 줄은 따로 낸다(검토 전에 돌려보낸다). 보낸 글은 에이전트가 옮겨 적은 것이라 도구가 대화와 대조하지 못한다."""
+    정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 사용자 답으로 정한 줄이 대화 순서와 맞지 않으면 따로 낸다(검토 전에 돌려보낸다).
+    보낸 글(sent)은 에이전트가 옮겨 적은 것이라 도구가 실제 대화와 대조하지 못한다."""
     path = Path(root, "work/ask/table.json")
     if not path.is_file():
         return [], [], [], [], None
     table = json.loads(inputs.read(str(path), "ask-table"))
-    flat = lambda t: re.sub(r"\s+", " ", str(t or "")).strip()
-    first = flat(table.get("request"))
-    start = next((i for i, r in enumerate(requests) if first and first in flat(r)), None)
-    if start is None:  # 대표 기록은 원문을 앞에 한 번 더 둘 수 있어 처음 나오는 자리를 1번째 사용자 턴으로 본다
-        return [], [], [], [], "work/ask/table.json 의 request 가 이번 원문에 없어 쓰지 않았다(다른 요청의 표)"
-    turns = requests[start:]
-    sent = table.get("sent") or []
+    first = _flat(table.get("request"))
+    start = next((i for i, r in enumerate(requests) if first and _user_turn(r) == first), None)
+    if start is None:
+        return [], [], [], [], "work/ask/table.json 의 request 가 이번 사용자 말과 같지 않아 쓰지 않았다(다른 요청의 표)"
+    turns, sent = requests[start:], table.get("sent") or []
     lines, flips, pending, unknown = [], [], [], []
     for row in table.get("rows") or []:
         if not isinstance(row, dict):
@@ -757,22 +783,14 @@ def ask_table_conditions(root, inputs, used, requests):
         if state != "확정":
             continue
         basis = row.get("basis") or {}
-        quote, kind, result, reference = str(basis.get("quote") or ""), basis.get("kind"), row.get("result"), row.get("reference")
-        if kind == "답":
-            turn = row.get("answer_turn")
-            message = flat(sent[turn - 2]) if isinstance(turn, int) and 2 <= turn <= len(turns) and turn - 2 < len(sent) else ""
-            if not message:
-                flips.append(f"요구 표 {rid}: 답 턴(answer_turn)이 없거나 그 앞에 보낸 글이 없다")
-            elif flat(quote) not in flat(turns[turn - 1]):
-                flips.append(f"요구 표 {rid}: 답 \"{quote}\" 이 {turn}번째 원문에 없다")
-            elif not row.get("asked") or flat(row.get("asked")) not in message:
-                flips.append(f"요구 표 {rid}: 그 줄의 질문을 답 앞에 보낸 글에 없다(묻지 않은 줄)")
-            elif len(GENERIC.sub("", quote)) < 4 and (result != row.get("recommended") or flat(row.get("recommended")) not in message):
-                flips.append(f"요구 표 {rid}: 일반 승인 \"{quote}\" 은 보낸 추천만 확정한다(결과 \"{result}\" 는 보낸 추천이 아니다)")
+        kind, result, reference = basis.get("kind"), row.get("result"), row.get("reference")
+        problem = _answer_problem(row, turns, sent) if kind == "답" else None
+        if problem:
+            flips.append(f"요구 표 {rid}: {problem}")
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
         seen = f", 기준판 결과 \"{reference}\"" if reference else ""
         asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
-        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{quote}\" {basis.get('where') or ''}{seen}{asked})."
+        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked})."
                      " 구현의 실제 동작과 검사가 이 결과를 지키는가."
                      " 근거가 사용자 답이면 그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 원문으로 대조한다(아니면 미충족).")
     return lines, flips, pending, unknown, None
