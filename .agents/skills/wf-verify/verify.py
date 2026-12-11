@@ -724,6 +724,44 @@ def record(args):
     return record_report(result)
 
 
+GENERIC = re.compile(r"(진행|그렇게|그대로|추천대로|추천안|추천|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|해\s*주세요|해주세요|하세요|합시다|ok|okay|yes|go|[\s.,!~。…]+)", re.I)
+
+
+def ask_table_conditions(root, inputs, used):
+    """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
+    확정 줄은 필수 조건이 되어 구현자가 고른 증거가 아니라 확정한 결과로 구현·검사를 대조하게 한다.
+    정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 돌려보낼 줄(기준 결과를 '진행' 같은 일반 승인으로 바꾼 줄,
+    묻지 않은 줄을 답으로 확정한 줄)은 따로 낸다: 그 결과는 사용자가 직접 말해야 한다."""
+    path = Path(root, "work/ask/table.json")
+    if not path.is_file():
+        return [], [], [], []
+    rows = json.loads(inputs.read(str(path), "ask-table")).get("rows") or []
+    lines, flips, pending, unknown = [], [], [], []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        rid, state = str(row.get("id", "?")), row.get("state")
+        if state == "정할 것":
+            pending.append(f"표 {rid}"); continue
+        if state == "안 본 것":
+            unknown.append(f"표 {rid}"); continue
+        if state != "확정":
+            continue
+        basis = row.get("basis") or {}
+        quote, kind, result, reference = str(basis.get("quote") or ""), basis.get("kind"), row.get("result"), row.get("reference")
+        if kind == "답" and not row.get("asked"):
+            flips.append(f"요구 표 {rid}: 묻지 않은 줄을 답 \"{quote}\" 으로 확정했다")
+        if kind == "답" and reference and reference != result and len(GENERIC.sub("", quote)) < 4:
+            flips.append(f"요구 표 {rid}: 기준 결과 \"{reference}\" 를 일반 승인 \"{quote}\" 으로 \"{result}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)")
+        cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
+        seen = f", 기준판 결과 \"{reference}\"" if reference else ""
+        asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
+        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{quote}\" {basis.get('where') or ''}{seen}{asked})."
+                     " 구현의 실제 동작과 검사가 이 결과를 지키는가."
+                     " 근거가 사용자 답이면 그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 원문으로 대조한다(아니면 미충족).")
+    return lines, flips, pending, unknown
+
+
 def prepare_review(args, record_path=None):
     """검토 입력을 묶는다: 요청 원문·지도 기준·기준 커밋부터의 변경(diff)과 판정 대상의 고정 복사본. 검토자는 띄우지 않는다.
     한도에 닿았거나 입력·근거가 불완전하면 여기서 최종 결과를 낸다."""
@@ -901,7 +939,9 @@ def prepare_review(args, record_path=None):
         number = next(n for n in range(1, 1000) if f'TV{n}' not in used)
         rid = f'TV{number}'; used.add(rid)
         internal.append(f"{rid} 대상 {name}: 이 대상의 적용 기준으로 내부 검토를 수행하고, 별도 필수 검토가 있으면 현재 결과까지 확인했다. 근거에 적용 기준·대상 버전·실행 결과를 적는다. 누락·실패·미확인이면 충족이 아니다.")
-    conditions = '\n'.join([conditions, *internal]).strip()
+    table_lines, flips, table_pending, table_unknown = ask_table_conditions(root, inputs, used)
+    pending, unknown = pending + table_pending, unknown + table_unknown
+    conditions = '\n'.join([conditions, *internal, *table_lines]).strip()
     required = sorted(set(ids(conditions) + requirement_ids) - set(pending + unknown))
     result.update(open_decisions=pending, unconfirmed=unknown, required=required)
     (keep / "criteria.txt").write_text(criteria, encoding="utf-8")
@@ -912,6 +952,10 @@ def prepare_review(args, record_path=None):
     if record_problems:
         # 형식이 틀린 표의 미정·미확인 목록은 믿을 수 없다: 표를 고치는 것이 먼저다(완료 판정도 returned)
         result.update(state="returned", reason="작업 지도 요구 기록 형식: " + " / ".join(record_problems), open_decisions=[], unconfirmed=[])
+        return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
+    if flips:
+        # 확정 결과를 일반 승인으로 바꾸거나 묻지 않은 줄을 답으로 정한 표: 의미 판단 없이 돌려보낸다
+        result.update(state="returned", reason="요구 표 대조: " + " / ".join(flips))
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     observed = "\n".join(f"### 대상 {t['name']}\n{observed_context(t['root'])}" for t in targets) if multi else observed_context(root)
     prompt = prompt_text(requests, conditions, required, criteria, note, target, change, vdir, base_rev, envelope, observed, output, targets if multi else None)
