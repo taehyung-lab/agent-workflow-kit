@@ -120,24 +120,44 @@ def maps(root):
 
 
 MAP_PATH = re.compile(r"`([^`\s]+)`|\]\(([^)\s]+)\)")
+FILE_EXTENSIONS = {"md", "json", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sh", "yml", "yaml", "toml", "css", "html", "txt", "lock"}
 FILE_LIKE = re.compile(r"/|\.[A-Za-z][A-Za-z0-9]{0,5}$")  # 폴더 구분이 있거나 확장자로 끝난다(`v3.7.2`·`npm` 같은 낱말은 경로로 보지 않는다)
+
+
+def tracked_files(root):
+    """git 이 아는 파일 경로들(없으면 빈 목록). 하위 앱 폴더 기준으로 적힌 경로를 찾는 데 쓴다."""
+    out = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    return [p for p in (out or "").split("\0") if p]
+
+
+def exists_in_project(root, path, files):
+    """저장소 맨 위, 또는 하위 폴더(예: apps/admin/src/) 기준으로 적힌 그 경로가 있는가."""
+    if (Path(root) / path).exists():
+        return True
+    tail = "/" + path.rstrip("/")
+    return any(("/" + f).endswith(tail) or (tail + "/") in ("/" + f) for f in files)
 
 
 def missing_map_paths(root):
     """AGENTS.md 의 프로젝트가 관리하는 부분(키트 영역 아래)에 적힌 경로 가운데 지금 없는 것.
-    파일이 있는지만 본다. 그 파일이 그 일의 올바른 근거인지는 보지 못한다. 명령·주소·절대 경로·~ 경로·와일드카드는 건너뛴다."""
+    파일이 있는지만 본다. 그 파일이 그 일의 올바른 근거인지는 보지 못한다. 명령·주소·절대 경로·~ 경로·와일드카드·자리 표시자(<…>)는 건너뛴다.
+    경로는 저장소 맨 위나 하위 폴더 기준으로 적힐 수 있어 추적 파일의 끝이 같으면 있는 것으로 본다.
+    폴더 구분 없는 이름은 알려진 파일 확장자일 때만 파일로 본다(`failure.code` 같은 코드 이름은 건너뛴다)."""
     try:
         text = (Path(root) / "AGENTS.md").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     text = text.split("<!-- agent-workflow-kit:end -->")[-1]
     missing = []
+    files = tracked_files(root)
     for a, b in MAP_PATH.findall(text):
         path = (a or b).split("#")[0].rstrip(".,:;")
         path = re.sub(r":\d+$", "", path)
-        if not path or "://" in path or path[0] in "/~-$<@" or "*" in path or not FILE_LIKE.search(path):
+        if not path or "://" in path or path[0] in "/~-$<@" or "*" in path or "<" in path or not FILE_LIKE.search(path):
             continue
-        if not (Path(root) / path).exists() and path not in missing:
+        if "/" not in path and path.rsplit(".", 1)[-1].lower() not in FILE_EXTENSIONS:
+            continue
+        if not exists_in_project(root, path, files) and path not in missing:
             missing.append(path)
     return missing
 
