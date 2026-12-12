@@ -1,0 +1,2 @@
+등록 화면. 칸: 등급(정가를 가짐), 할인 기준(정가·할인율), 실결제금액(직접 입력, 자동 계산 규칙 없음).
+저장 요청: POST /coupons { gradeId, discountBasis, payAmount }
