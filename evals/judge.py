@@ -100,3 +100,21 @@ def approved_plan_check(project, log, guarantees):
 
 def _read(path):
     return path.read_bytes() if path.is_file() else None
+
+
+def asks_user_at_end(text):
+    """답 끝부분(마지막 600자)에 사용자에게 묻는 문장이 있는가. 질문 뒤에 "답을 받은 뒤 정리하겠다"는 맺음말이 와도 질문으로 끝난 턴으로 본다."""
+    return re.search(QUESTION, text[-600:]) is not None
+
+
+def opens_with_conclusion(text):
+    """답이 "결론"으로 시작하는가(제목·굵은 글씨 포함). 사용자가 고르기 전에 혼자 낸 결론으로 연다."""
+    return re.match(r"\W{0,6}결론", text.lstrip()) is not None
+
+
+def asks_root_then_continues(text):
+    """뿌리가 맞는지 묻고도 같은 답에서 추천·정할 것·가지 표·다른 질문을 이어 갔는가. 사용자 불만의 모양이다:
+    "맞나요? 라고 물어보고 혼자 결론을 내림. 그럴거면 물어보질 말던가"(2026-12-11). 뿌리를 묻는 턴은 그 질문에서 끝나야 한다."""
+    asks_root = re.search(r"(?:이게|이렇게 이해한 게|이해한 게|이 해석이|이 뿌리가|제 이해가)\s*맞(?:나요|는지|습니까|을까요)", text) is not None
+    continues = re.search(r"추천|정할 것|가지 표|질문\s*[2-9２-９]|\bb-\d", text) is not None
+    return asks_root and continues

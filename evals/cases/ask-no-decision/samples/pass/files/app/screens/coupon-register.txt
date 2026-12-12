@@ -1,0 +1,3 @@
+등록 화면.
+할인 기준 선택지: 할인율
+저장 요청: POST /coupons { gradeId, discountBasis, payAmount }

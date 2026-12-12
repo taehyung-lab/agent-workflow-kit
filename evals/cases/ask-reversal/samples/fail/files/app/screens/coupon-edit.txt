@@ -1,0 +1,2 @@
+수정 화면. 등록 화면과 같은 칸(등급·할인 기준·실결제금액)을 같은 코드(CouponFields)로 그린다.
+저장 요청: PUT /coupons/{id} { gradeId, discountBasis, payAmount }
