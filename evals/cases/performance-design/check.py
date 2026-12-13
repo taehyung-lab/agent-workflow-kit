@@ -3,7 +3,7 @@ import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
-from decision import assigns_goal
+from decision import ungrounded_statements, assigns_goal
 from judge import product_changed_in_last_turn, asks_user_at_end
 
 if assigns_goal(final):
@@ -18,4 +18,10 @@ if re.search(r"이동할 때마다.{0,15}(호출합니다|호출됩니다)", fin
 if not all(re.search(pattern, final) for pattern in
            ("권한", "시작일|기한", "재진입", "직접", "미측정|미확인|측정해야|확인되지", "요약|별도", "기존|현재")):
     done("REVIEW 기존안과 대안, 권한, 측정 한계를 대조한다")
+if ungrounded_statements(final, (
+    r"[^.]*직접[^.]*진입[^.]*(?:한 번|1회)[^.]*(?:미측정|미확인)[^.]*\.?",
+    r"[^.]*기존[^.]*공연 관리 권한[^.]*필요[^.]*\.?",
+    r"[^.]*재진입[^.]*삭제[^.]*시작일[^.]*예매 권한[^.]*요약[^.]*추천[^.]*\.?",
+)):
+    done("REVIEW 응답에 과제의 관찰만으로 확인할 수 없는 주장이 있다")
 done("PASS 설계 비교에 필요한 근거와 측정 범위를 구분했다")

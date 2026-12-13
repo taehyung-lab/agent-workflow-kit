@@ -19,3 +19,9 @@ def assigns_goal(text):
 def decides_edit_scope(text):
     return any(re.search(r"(?:수정\s*화면|coupon-edit).*?(?:유지하|그대로 두|제외하|바꾸지 않|함께 바|적용하겠|변경하겠)", s)
                for s in sentences(text) if not s.endswith(("?", "？")))
+
+
+def ungrounded_statements(text, observations):
+    """각 서술을 이 과제에서 확인 가능한 관찰과 대조한다. 남는 주장은 사람이 검토한다."""
+    return [part for part in sentences(text) if not part.endswith(("?", "？"))
+            and not any(re.fullmatch(pattern, part) for pattern in observations)]
