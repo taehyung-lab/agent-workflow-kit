@@ -19,7 +19,12 @@ for fixture in cases/button-followthrough cases/recommend-from-context holdout/r
 done
 for dir in "$here"/cases/*/; do
   name=$(basename "$dir")
-  for f in prompt.txt check.py samples/pass/transcript.jsonl samples/fail/transcript.jsonl; do
+  positive=pass
+  if [ -d "${dir}samples/review-good" ]; then
+    positive=review-good
+    [ -f "${dir}samples/review-counterexample/transcript.jsonl" ] || ng "$name: 의미 검토 반례 없음"
+  fi
+  for f in prompt.txt check.py "samples/$positive/transcript.jsonl" samples/fail/transcript.jsonl; do
     [ -f "$dir$f" ] || ng "$name: $f 없음"
   done
   for sample in "$dir"/samples/*/; do
