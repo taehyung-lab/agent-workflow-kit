@@ -3,7 +3,7 @@
   python3 -I evals/chaintest.py
 
 설치되는 글(AGENTS.md 키트 영역, .agents/skills 의 글)이 서로를 가리키는 자리를 따라가 본다. 문장이 좋은지는 보지 않는다.
-1. 단계 표: AGENTS.md 「단계」 표의 단계마다 단계 파일이 있고, 파일의 name 이 폴더 이름과 같고, 표의 순서가 요구 확인 → 구현 → 결과 검토다.
+1. 단계 표: AGENTS.md 「단계」 표의 단계마다 단계 파일이 있고, 파일의 name 이 폴더 이름과 같고, 표의 순서가 전환 → 요구 확인 → 설계 → 구현 → 결과 검토 → 개선다.
 3. 가리킴: 글 속의 링크·`wf-…` 이름·"기본 N"·「절 이름」이 실제 파일·단계·번호·제목에 닿는다.
 """
 import re, sys
@@ -11,7 +11,7 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
 SKILLS = KIT / ".agents/skills"
-STAGES = ["wf-ask", "wf-build", "wf-verify"]
+STAGES = ["wf", "wf-ask", "restate", "wf-build", "wf-verify", "wf-improve"]
 bad = []
 agents = (KIT / "AGENTS.md").read_text(encoding="utf-8")
 region = agents[agents.index("<!-- agent-workflow-kit:begin -->"):agents.index("<!-- agent-workflow-kit:end -->")]
@@ -20,7 +20,7 @@ for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
 # 1. 단계 표
-rows = re.findall(r"^\| [^|]+ \| `(wf-[a-z]+)` [^|]*\| ([^|]+) \|$", region, re.M)
+rows = re.findall(r"^\| `([a-z-]+)` \| ([^|]+) \|$", region, re.M)
 if [r[0] for r in rows] != STAGES:
     bad.append(f"단계 표의 순서가 {STAGES} 가 아니다: {[r[0] for r in rows]}")
 for name, end in rows:
@@ -49,7 +49,7 @@ for name, text in referring.items():
     for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
         if not re.match(r"[a-z]+://", target) and not (base / target).exists():
             bad.append(f"{name}: 링크 {target} 가 없는 파일을 가리킨다")
-    for stage in set(re.findall(r"`(wf-[a-z]+)`", text)):
+    for stage in set(re.findall(r"`(wf|wf-[a-z]+|restate)`", text)):
         if not (SKILLS / stage).is_dir():
             bad.append(f"{name}: 없는 단계 {stage} 를 가리킨다")
     for n in set(re.findall(r"기본 (\d)", text)):

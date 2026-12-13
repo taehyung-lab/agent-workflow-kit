@@ -38,6 +38,16 @@ if install "$t" \
   && grep -qxF '/work/' "$t/.gitignore" && [ "$(cat "$t/.agents/agent-workflow-kit.version")" = "$v1" ] \
   && grep -qxF "$begin" "$t/AGENTS.md"; then ok "fresh install"; else ng "fresh install"; fi
 
+# 개인 설치본이 없는 환경에서도 같은 버전의 여섯 역할을 열 수 있어야 한다.
+for role in wf wf-ask restate wf-build wf-verify wf-improve; do
+  skill=".agents/skills/$role/SKILL.md"
+  if cmp -s "$kit/$skill" "$t/$skill" && grep -qxF "name: $role" "$t/$skill" && grep -qF "\`$role\`" "$t/AGENTS.md"; then
+    ok "installed role $role"
+  else
+    ng "installed role $role"
+  fi
+done
+
 # 재실행 거절: 두 번째 설치는 멈추고 파일을 바꾸지 않는다
 before=$(snap "$t")
 if ! install "$t" && grep -q 'Conflict' "$tmp/err" && [ "$(snap "$t")" = "$before" ]; then ok "rerun refused"; else ng "rerun refused"; fi

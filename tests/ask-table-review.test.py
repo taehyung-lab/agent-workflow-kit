@@ -98,6 +98,25 @@ class AskTableReviewTest(unittest.TestCase):
         lines, flips, _, _, note = verify.ask_table_conditions(self.root, reader, set(), requests[:1])
         self.assertEqual(len(flips), 1)  # 사본만 있으면 첫 턴으로 쓰고, 답할 2번째 말이 없어 돌려보낸다
 
+    def test_exclusion_requires_the_users_words_and_survives_handoff(self):
+        answer = "조회는 이번 범위에서 제외해 주세요"
+        (self.root / "work/req2.txt").write_text(answer)
+        excluded = dict(ROW, id="g", state="답으로 제외", result="조회 변경 제외",
+                        basis={"kind": "답", "quote": answer}, answer_turn=2)
+        r, result = self.prepare(ROW, excluded)
+        self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
+        prompt = Path(result["prompt_file"]).read_text()
+        self.assertIn("R2 요구 표 g", prompt)
+        self.assertIn("조회 변경 제외", prompt)
+
+    def test_rejects_inferred_exclusion(self):
+        for kind, quote in [("코드", "기존 유지"), ("답", "수정은 빼 주세요"), ("답", "진행해주세요")]:
+            with self.subTest(kind=kind, quote=quote):
+                row = dict(ROW, id="g", state="답으로 제외", answer_turn=2,
+                           basis={"kind": kind, "quote": quote})
+                r, result = self.prepare(ROW, row)
+                self.assertEqual(result.get("state"), "returned", r.stdout[:120] + r.stderr)
+
     def test_settled_row_becomes_required_condition(self):
         r, result = self.prepare(ROW)
         self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
