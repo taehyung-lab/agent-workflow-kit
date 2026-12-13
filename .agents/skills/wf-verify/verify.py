@@ -724,7 +724,11 @@ def record(args):
     return record_report(result)
 
 
-GENERIC = re.compile(r"(진행|그렇게|그대로|추천대로|추천안|추천|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|해\s*주세요|해주세요|하세요|합시다|ok|okay|yes|go|[\s.,!~。…]+)", re.I)
+# 승인 표현만 남는 답인지 본다. 짧은 선택도 의미는 원문 검토에 맡긴다.
+GENERIC = re.compile(
+    r"진행|그렇게|그대로|추천안?(?:으로|대로)?|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|"
+    r"해\s*주세요|하세요|합시다|okay|ok|yes|go|[\s.,!~。…]+", re.I
+)
 
 
 def _flat(text):
@@ -751,17 +755,18 @@ def _answer_problem(row, turns):
         return "답 턴(answer_turn)이 2번째 이후 사용자 말을 가리키지 않는다"
     if not quote or quote not in _flat(turns[turn - 1]):
         return f"답 \"{quote}\" 이 {turn}번째 사용자 말에 없다"
+    assent = not GENERIC.sub("", quote)
     if row.get("state") == "답으로 제외":
-        if not result or not GENERIC.sub("", quote):
+        if not result or assent:
             return "제외한 범위와 그 범위를 직접 뺀 사용자 말이 필요하다"
         return None
     if not _flat(row.get("asked")):
         reply = turns[turn - 1]
         statements = {_flat(part) for part in re.split(r"(?<=[.!?。！？])\s+|\n+", reply)}
-        if not GENERIC.sub("", quote) or result != quote or quote not in statements | {_flat(reply)}:
+        if assent or result != quote or quote not in statements | {_flat(reply)}:
             return "질문 없이 정한 결과는 사용자가 직접 명시한 문장 그대로여야 한다"
         return None
-    if len(GENERIC.sub("", quote)) < 4:
+    if assent:
         if row.get("reference") and result != _flat(row.get("reference")):
             return f"기준 결과 \"{row.get('reference')}\" 를 일반 승인 \"{quote}\" 으로 \"{row.get('result')}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)"
         if result != _flat(row.get("recommended")):

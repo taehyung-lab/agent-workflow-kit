@@ -81,6 +81,24 @@ class AskTableReviewTest(unittest.TestCase):
                 _, result = self.prepare(selection, dict(user_result, **change))
                 self.assertEqual(result["state"], "returned")
 
+    def test_short_choice_and_exclusion_in_one_reply(self):
+        exclusion = "수정 화면은 제외해 주세요."
+        excluded = dict(ROW, id="edit", operation="수정", state="답으로 제외", result="수정 제외",
+                        basis={"kind": "답", "quote": exclusion}, answer_turn=2)
+        for choice in ("할인액.", "할인액을 올려 주세요.", "1번"):
+            with self.subTest(choice=choice):
+                (self.root / "work/req2.txt").write_text(choice + " " + exclusion)
+                picked = dict(ROW, operation="할인 기준 선택", result="할인액에 올림", reference=None,
+                              asked="1번 할인액, 2번 결제액 중 어디에 올림을 적용할까요?",
+                              basis={"kind": "답", "quote": choice}, answer_turn=2)
+                _, result = self.prepare(picked, excluded)
+                self.assertEqual(result["state"], "ready")
+        for assent in ("네", "진행해주세요", "추천으로 진행", "okay"):
+            with self.subTest(assent=assent):
+                (self.root / "work/req2.txt").write_text(assent)
+                _, result = self.prepare(dict(picked, basis={"kind": "답", "quote": assent}))
+                self.assertEqual(result["state"], "returned")
+
     def test_generic_approval_of_the_recommendation_is_ready(self):
         r, result = self.prepare(ANSWERED)
         self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)
