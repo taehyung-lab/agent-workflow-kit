@@ -774,6 +774,33 @@ def _answer_problem(row, turns):
     return None
 
 
+def _scene_problem(row, turns):
+    """출처와 재현에 쓸 값의 유무만 확인한다. 결과 해석과 범위는 독립 검토에 남긴다."""
+    for field in ("operation", "result"):
+        if not isinstance(row.get(field), str) or not row[field].strip():
+            return f"장면의 {field} 값이 없다"
+    basis = row.get("basis")
+    if not isinstance(basis, dict):
+        return "결과의 근거가 없다"
+    kind = basis.get("kind")
+    if row["state"] == "답으로 제외" and kind != "답":
+        return "제외 결정의 사용자 답이 없다"
+    if kind in ("답", "요청") and not isinstance(basis.get("quote"), str):
+        return "인용한 원문이 없다"
+    if kind == "답":
+        return _answer_problem(row, turns)
+    if kind == "요청":
+        quote = _flat(basis.get("quote"))
+        if not quote or quote not in _flat(turns[0]):
+            return "결과의 근거로 인용한 말이 첫 요청에 없다"
+    elif kind in ("기준", "결정", "코드"):
+        if not isinstance(basis.get("where"), str) or not basis["where"].strip():
+            return "관찰 또는 결정의 출처 위치가 없다"
+    else:
+        return "결과의 근거 종류를 확인할 수 없다"
+    return None
+
+
 def ask_table_conditions(root, inputs, used, requests):
     """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
     표의 request(첫 사용자 말)와 통째로 같은 사용자 말이 이번 원문에 있을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
@@ -797,8 +824,12 @@ def ask_table_conditions(root, inputs, used, requests):
     if isinstance(tree_root, str) and tree_root.strip():
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
         lines.append(f"{cid} 요구의 뿌리 \"{tree_root.strip()}\": 구현의 실제 동작이 이 목적을 이루고, 확정 줄이 이 뿌리에서 나온 것인가.")
-    for row in table.get("rows") or []:
+    rows = table.get("rows")
+    if not isinstance(rows, list) or not rows:
+        return lines, ["요구 표에 검토할 장면이 없다"], pending, unknown, None
+    for row in rows:
         if not isinstance(row, dict):
+            flips.append("요구 표의 장면을 읽을 수 없다")
             continue
         rid, state = str(row.get("id", "?")), row.get("state")
         if state == "정할 것":
@@ -808,14 +839,12 @@ def ask_table_conditions(root, inputs, used, requests):
         if state not in ("확정", "답으로 제외"):
             flips.append(f"요구 표 {rid}: 알 수 없는 상태 {state}")
             continue
-        basis = row.get("basis") or {}
-        kind, result, reference = basis.get("kind"), row.get("result"), row.get("reference")
-        if state == "답으로 제외" and kind != "답":
-            flips.append(f"요구 표 {rid}: 제외 결정의 사용자 답이 없다")
-            continue
-        problem = _answer_problem(row, turns) if kind == "답" else None
+        problem = _scene_problem(row, turns)
         if problem:
             flips.append(f"요구 표 {rid}: {problem}")
+            continue
+        basis = row["basis"]
+        kind, result, reference = basis["kind"], row["result"], row.get("reference")
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
         if state == "답으로 제외":
             lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 제외 범위 {result} "
@@ -828,9 +857,15 @@ def ask_table_conditions(root, inputs, used, requests):
             continue
         seen = f", 기준판 결과 \"{reference}\"" if reference else ""
         asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
-        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked})."
-                     " 구현의 실제 동작과 검사가 이 결과를 지키는가."
-                     " 근거가 사용자 답이면 그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 원문과 대화로 대조한다(아니면 미충족).")
+        evidence = f"{kind} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked}"
+        if kind == "코드":
+            check = "현재 동작만으로 원하는 결과나 적용 범위를 정하지 않았는지 원문·답·결정과 대조한다."
+        elif kind == "답":
+            check = "그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 이후 정정까지 대조한다(아니면 미충족)."
+        else:
+            check = "근거가 이 장면에 적용되며 이후 결정과 일치하는가."
+        lines.append(f"{cid} 요구 표 {rid} {row['operation']}: 확정 결과 \"{result}\" (근거 {evidence}). "
+                     f"{check} 구현의 실제 동작과 검사가 이 결과를 지키는가.")
     return lines, flips, pending, unknown, None
 
 

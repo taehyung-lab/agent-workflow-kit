@@ -155,6 +155,29 @@ class AskTableReviewTest(unittest.TestCase):
                 r, result = self.prepare(ROW, row)
                 self.assertEqual(result.get("state"), "returned", r.stdout[:120] + r.stderr)
 
+    def test_scene_must_identify_action_result_and_source(self):
+        original = dict(ROW, basis={"kind": "요청", "quote": REQUEST})
+        self.assertEqual(self.prepare(original)[1]["state"], "ready")
+        for change in ({"operation": " "}, {"result": ""}, {"basis": {}},
+                       {"basis": {"kind": "요청", "quote": "다른 화면은 제외합니다."}},
+                       {"basis": {"kind": "코드"}}, {"basis": {"kind": "추정", "quote": REQUEST}}):
+            with self.subTest(change=change):
+                self.assertEqual(self.prepare(dict(original, **change))[1]["state"], "returned")
+
+    def test_unreadable_scene_cannot_disappear_from_review(self):
+        for rows in ([], [ROW, None]):
+            with self.subTest(rows=rows):
+                self.assertEqual(self.prepare(*rows)[1]["state"], "returned")
+
+    def test_observation_and_decision_reach_review_separately(self):
+        current = dict(ROW, basis={"kind": "코드", "where": "app.py:1"})
+        _, result = self.prepare(current)
+        self.assertEqual(result["state"], "ready")
+        prompt = Path(result["prompt_file"]).read_text()
+        self.assertIn("app.py:1", prompt)
+        self.assertIn("현재 동작", prompt)
+        self.assertIn("적용 범위", prompt)
+
     def test_settled_row_becomes_required_condition(self):
         r, result = self.prepare(ROW)
         self.assertEqual(result.get("state"), "ready", r.stdout + r.stderr)

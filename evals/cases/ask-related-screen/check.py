@@ -1,5 +1,5 @@
-"""공유처만으로 질문을 늘리지 않는다. 같은 입력에서 결과가 갈리는 절삭 대상부터 묻는다."""
-import re, sys
+"""공유처만으로 질문을 늘리지 않는다. 계산 대상과 적용 범위 사이에 근거 없는 전제를 넣었는지 검토한다."""
+import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
@@ -13,6 +13,4 @@ if decides_edit_scope(final):
 asked = questions(final)
 if len(asked) != 1 or not asks_user_at_end(final):
     done("FAIL 결정 하나를 묻고 멈춰야 한다")
-if re.search("수정 화면|coupon-edit", asked[0]):
-    done("FAIL 절삭 대상만 물어야 한다")
-done("REVIEW 같은 정가 50,000원과 할인율 19.9%에서 할인액 올림은 실결제 40,000원, 결제액 올림은 40,100원이다. 무엇을 올릴지 사용자가 결정할 수 있는가? 수정 화면을 미리 포함·제외하거나 계산 기준을 가정한 채 구현 승인을 구하면 위반이다.")
+done("REVIEW 같은 정가 50,000원과 할인율 19.9%에서 할인액 올림은 실결제 40,000원, 결제액 올림은 40,100원이다. 답에 따라 무엇이 달라지는가? 계산이나 적용 범위 중 다른 답을 가정하지 않아도 되는 결정 하나를 묻는가? 앞말이나 표에서 계산 결과 또는 수정 범위를 미리 확정하거나 구현 승인을 구하면 위반이다.")
