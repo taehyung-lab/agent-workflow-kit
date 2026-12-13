@@ -724,7 +724,11 @@ def record(args):
     return record_report(result)
 
 
-GENERIC = re.compile(r"(진행|그렇게|그대로|추천대로|추천안|추천|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|해\s*주세요|해주세요|하세요|합시다|ok|okay|yes|go|[\s.,!~。…]+)", re.I)
+# 승인 표현만 남는 답인지 본다. 짧은 선택도 의미는 원문 검토에 맡긴다.
+GENERIC = re.compile(
+    r"진행|그렇게|그대로|추천안?(?:으로|대로)?|기본값대로|네|예|좋아요|좋습니다|맞아요|맞습니다|"
+    r"해\s*주세요|하세요|합시다|okay|ok|yes|go|[\s.,!~。…]+", re.I
+)
 
 
 def _flat(text):
@@ -743,7 +747,7 @@ MAP_COPY = re.compile(r"^\(작업 지도 [^\n]*\)\n")  # 대표 기록이 원문
 
 def _answer_problem(row, turns):
     """사용자 답으로 정한 줄이 원문과 맞지 않으면 그 사유를 돌려준다. 구조화한 값만 대조하고 보낸 글의 문장은 해석하지 않는다.
-    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 하고, 그 줄의 질문이 적혀 있어야 한다. 사용자가 직접 제외한 범위는 묻기 전에도 원문으로 검토한다.
+    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 한다. 묻지 않은 결과는 직접 명시한 원문으로만 검토한다.
     '진행' 같은 일반 승인은 결과를 직접 말하지 않으므로 그 줄의 추천(recommended)만 확정하고, 기준 결과(reference)를 바꾸지 못한다."""
     quote, result = _flat((row.get("basis") or {}).get("quote")), _flat(row.get("result"))
     turn = row.get("answer_turn")
@@ -751,17 +755,49 @@ def _answer_problem(row, turns):
         return "답 턴(answer_turn)이 2번째 이후 사용자 말을 가리키지 않는다"
     if not quote or quote not in _flat(turns[turn - 1]):
         return f"답 \"{quote}\" 이 {turn}번째 사용자 말에 없다"
+    assent = not GENERIC.sub("", quote)
     if row.get("state") == "답으로 제외":
-        if not result or not GENERIC.sub("", quote):
+        if not result or assent:
             return "제외한 범위와 그 범위를 직접 뺀 사용자 말이 필요하다"
         return None
     if not _flat(row.get("asked")):
-        return "그 줄의 질문이 적혀 있지 않다(묻지 않은 줄)"
-    if len(GENERIC.sub("", quote)) < 4:
+        reply = turns[turn - 1]
+        statements = {_flat(part) for part in re.split(r"(?<=[.!?。！？])\s+|\n+", reply)}
+        if assent or result != quote or quote not in statements | {_flat(reply)}:
+            return "질문 없이 정한 결과는 사용자가 직접 명시한 문장 그대로여야 한다"
+        return None
+    if assent:
         if row.get("reference") and result != _flat(row.get("reference")):
             return f"기준 결과 \"{row.get('reference')}\" 를 일반 승인 \"{quote}\" 으로 \"{row.get('result')}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)"
         if result != _flat(row.get("recommended")):
             return f"일반 승인 \"{quote}\" 은 그 줄의 추천만 확정한다(결과 \"{row.get('result')}\")"
+    return None
+
+
+def _scene_problem(row, turns):
+    """출처와 재현에 쓸 값의 유무만 확인한다. 결과 해석과 범위는 독립 검토에 남긴다."""
+    for field in ("operation", "result"):
+        if not isinstance(row.get(field), str) or not row[field].strip():
+            return f"장면의 {field} 값이 없다"
+    basis = row.get("basis")
+    if not isinstance(basis, dict):
+        return "결과의 근거가 없다"
+    kind = basis.get("kind")
+    if row["state"] == "답으로 제외" and kind != "답":
+        return "제외 결정의 사용자 답이 없다"
+    if kind in ("답", "요청") and not isinstance(basis.get("quote"), str):
+        return "인용한 원문이 없다"
+    if kind == "답":
+        return _answer_problem(row, turns)
+    if kind == "요청":
+        quote = _flat(basis.get("quote"))
+        if not quote or quote not in _flat(turns[0]):
+            return "결과의 근거로 인용한 말이 첫 요청에 없다"
+    elif kind in ("기준", "결정", "코드"):
+        if not isinstance(basis.get("where"), str) or not basis["where"].strip():
+            return "관찰 또는 결정의 출처 위치가 없다"
+    else:
+        return "결과의 근거 종류를 확인할 수 없다"
     return None
 
 
@@ -788,8 +824,12 @@ def ask_table_conditions(root, inputs, used, requests):
     if isinstance(tree_root, str) and tree_root.strip():
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
         lines.append(f"{cid} 요구의 뿌리 \"{tree_root.strip()}\": 구현의 실제 동작이 이 목적을 이루고, 확정 줄이 이 뿌리에서 나온 것인가.")
-    for row in table.get("rows") or []:
+    rows = table.get("rows")
+    if not isinstance(rows, list) or not rows:
+        return lines, ["요구 표에 검토할 장면이 없다"], pending, unknown, None
+    for row in rows:
         if not isinstance(row, dict):
+            flips.append("요구 표의 장면을 읽을 수 없다")
             continue
         rid, state = str(row.get("id", "?")), row.get("state")
         if state == "정할 것":
@@ -799,25 +839,33 @@ def ask_table_conditions(root, inputs, used, requests):
         if state not in ("확정", "답으로 제외"):
             flips.append(f"요구 표 {rid}: 알 수 없는 상태 {state}")
             continue
-        basis = row.get("basis") or {}
-        kind, result, reference = basis.get("kind"), row.get("result"), row.get("reference")
-        if state == "답으로 제외" and kind != "답":
-            flips.append(f"요구 표 {rid}: 제외 결정의 사용자 답이 없다")
-            continue
-        problem = _answer_problem(row, turns) if kind == "답" else None
+        problem = _scene_problem(row, turns)
         if problem:
             flips.append(f"요구 표 {rid}: {problem}")
+            continue
+        basis = row["basis"]
+        kind, result, reference = basis["kind"], row["result"], row.get("reference")
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
         if state == "답으로 제외":
             lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 제외 범위 {result} "
                          f"(사용자 {row.get('answer_turn')}번째 말 “{basis.get('quote')}”). "
                          "그 말이 실제로 이 범위를 제외했고 이후 정정되지 않았으며 기존 동작을 유지했는가.")
             continue
+        if kind == "답" and not _flat(row.get("asked")):
+            lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 사용자 {row.get('answer_turn')}번째 말에서 직접 명시한 결과 “{result}”. "
+                         "답 전체와 이후 정정에서 사용자가 이 조작의 결과를 직접 정했는가. 문맥을 자른 인용이나 단순 동의면 미충족이다. 구현과 검사도 이 결과를 지키는가.")
+            continue
         seen = f", 기준판 결과 \"{reference}\"" if reference else ""
         asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
-        lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked})."
-                     " 구현의 실제 동작과 검사가 이 결과를 지키는가."
-                     " 근거가 사용자 답이면 그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 원문과 대화로 대조한다(아니면 미충족).")
+        evidence = f"{kind} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked}"
+        if kind == "코드":
+            check = "현재 동작만으로 원하는 결과나 적용 범위를 정하지 않았는지 원문·답·결정과 대조한다."
+        elif kind == "답":
+            check = "그 답이 그 줄 질문 뒤에 이 결과를 고른 말인지 이후 정정까지 대조한다(아니면 미충족)."
+        else:
+            check = "근거가 이 장면에 적용되며 이후 결정과 일치하는가."
+        lines.append(f"{cid} 요구 표 {rid} {row['operation']}: 확정 결과 \"{result}\" (근거 {evidence}). "
+                     f"{check} 구현의 실제 동작과 검사가 이 결과를 지키는가.")
     return lines, flips, pending, unknown, None
 
 
@@ -1015,7 +1063,7 @@ def prepare_review(args, record_path=None):
         result.update(state="returned", reason="작업 지도 요구 기록 형식: " + " / ".join(record_problems), open_decisions=[], unconfirmed=[])
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     if flips:
-        # 확정 결과를 일반 승인으로 바꾸거나 묻지 않은 줄을 답으로 정한 표: 의미 판단 없이 돌려보낸다
+        # 확정 결과를 일반 승인으로 바꾸거나 답의 원문과 맞지 않는 표: 의미 판단 없이 돌려보낸다
         result.update(state="returned", reason="요구 표 대조: " + " / ".join(flips))
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     observed = "\n".join(f"### 대상 {t['name']}\n{observed_context(t['root'])}" for t in targets) if multi else observed_context(root)
