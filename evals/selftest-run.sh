@@ -458,6 +458,7 @@ else
   cat "$entry_log"
 fi
 rm -f "$entry_log"
+python3 -I "$here/../tests/ask-table-review.test.py" && ok "확정과 제외의 검토 인계" || ng "확정과 제외의 검토 인계"
 python3 -I "$here/../tests/decision-turns.test.py" && ok "결정 대기 턴 판정" || ng "결정 대기 턴 판정"
 python3 -I "$here/../tests/work.test.py" && ok "대표 작업 기록 공개 명령" || ng "대표 작업 기록 공개 명령"
 python3 -I "$here/../tests/evaluation-contract.test.py" && ok "평가 정책·비교 계약" || ng "평가 정책·비교 계약"

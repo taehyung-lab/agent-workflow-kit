@@ -142,7 +142,7 @@ def completion(verifier, check=None, waiting=False, required=False, unresolved=F
     verifier: 독립 검토 상태(off·ok·returned·incomplete·unverified). check: 직접 증거(PASS·REVIEW·FAIL·UNVERIFIED, None 은 받지 않음.
     REVIEW 는 사람이 원시 기록을 봐야 함). waiting: 이번 결과에 필요한 사용자 결정이 남음(작업 지도 요구 기록의 미정 행). unresolved: 이번 결과에 필요한 사실이 미확인(요구 기록의 미확인 행). required: 독립 검토가 필수.
     - 직접 증거 실패는 check-failed. 대기·검토 상태보다 먼저 낸다(실패를 감추지 않는다).
-    - 사용자 결정이 남으면 waiting-user(추천과 함께 묻는다). 검토를 했는데 OK 가 아니면 그 상태(returned·incomplete·unverified).
+    - 사용자 결정이 남으면 waiting-user(요구 확인으로 반환한다). 검토를 했는데 OK 가 아니면 그 상태(returned·incomplete·unverified).
     - 직접 증거를 받지 않았거나 미확인이거나, 필요한 사실이 미확인이면 unverified. 직접 증거가 REVIEW 면 검토 OK 여도 needs-review.
     - 검토 OK 면 verified. 검토를 안 했는데 필수면 review-missing, 필수가 아니면 직접 증거 PASS 로 verified."""
     if check == "FAIL":
@@ -743,7 +743,7 @@ MAP_COPY = re.compile(r"^\(작업 지도 [^\n]*\)\n")  # 대표 기록이 원문
 
 def _answer_problem(row, turns):
     """사용자 답으로 정한 줄이 원문과 맞지 않으면 그 사유를 돌려준다. 구조화한 값만 대조하고 보낸 글의 문장은 해석하지 않는다.
-    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 하고, 그 줄의 질문이 적혀 있어야 한다.
+    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 하고, 그 줄의 질문이 적혀 있어야 한다. 사용자가 직접 제외한 범위는 묻기 전에도 원문으로 검토한다.
     '진행' 같은 일반 승인은 결과를 직접 말하지 않으므로 그 줄의 추천(recommended)만 확정하고, 기준 결과(reference)를 바꾸지 못한다."""
     quote, result = _flat((row.get("basis") or {}).get("quote")), _flat(row.get("result"))
     turn = row.get("answer_turn")
@@ -751,6 +751,10 @@ def _answer_problem(row, turns):
         return "답 턴(answer_turn)이 2번째 이후 사용자 말을 가리키지 않는다"
     if not quote or quote not in _flat(turns[turn - 1]):
         return f"답 \"{quote}\" 이 {turn}번째 사용자 말에 없다"
+    if row.get("state") == "답으로 제외":
+        if not result or not GENERIC.sub("", quote):
+            return "제외한 범위와 그 범위를 직접 뺀 사용자 말이 필요하다"
+        return None
     if not _flat(row.get("asked")):
         return "그 줄의 질문이 적혀 있지 않다(묻지 않은 줄)"
     if len(GENERIC.sub("", quote)) < 4:
@@ -792,14 +796,23 @@ def ask_table_conditions(root, inputs, used, requests):
             pending.append(f"표 {rid}"); continue
         if state == "안 본 것":
             unknown.append(f"표 {rid}"); continue
-        if state != "확정":
+        if state not in ("확정", "답으로 제외"):
+            flips.append(f"요구 표 {rid}: 알 수 없는 상태 {state}")
             continue
         basis = row.get("basis") or {}
         kind, result, reference = basis.get("kind"), row.get("result"), row.get("reference")
+        if state == "답으로 제외" and kind != "답":
+            flips.append(f"요구 표 {rid}: 제외 결정의 사용자 답이 없다")
+            continue
         problem = _answer_problem(row, turns) if kind == "답" else None
         if problem:
             flips.append(f"요구 표 {rid}: {problem}")
         cid = next(f"R{n}" for n in range(1, 1000) if f"R{n}" not in used); used.add(cid)
+        if state == "답으로 제외":
+            lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 제외 범위 {result} "
+                         f"(사용자 {row.get('answer_turn')}번째 말 “{basis.get('quote')}”). "
+                         "그 말이 실제로 이 범위를 제외했고 이후 정정되지 않았으며 기존 동작을 유지했는가.")
+            continue
         seen = f", 기준판 결과 \"{reference}\"" if reference else ""
         asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
         lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 확정 결과 \"{result}\" (근거 {kind or '없음'} \"{basis.get('quote') or ''}\" {basis.get('where') or ''}{seen}{asked})."
@@ -1036,7 +1049,7 @@ def finalize(result, rounds, entry, rounds_max, state_path, attempt, first_crite
     Path(state_path).parent.mkdir(parents=True, exist_ok=True)
     Path(state_path).write_text(json.dumps(vstate, ensure_ascii=False))
     msg = {"ok": "검토 통과: 독립 검토가 모든 조건 충족을 냈다(전체 완료는 직접 검사·미정·미확인까지 합친 completion 이 정한다).",
-           "returned": "돌려보냄: 사유를 사용자 원문·지도 기준과 대조한다. 근거로 정할 수 있는 결함이면 원인 자리를 고친 뒤 prepare 부터 다시, 사용자 결정이 필요한 미정이면 추천과 함께 사용자에게 묻는다.",
+           "returned": "돌려보냄: 사유를 사용자 원문·지도 기준과 대조한다. 근거로 정할 수 있는 결함이면 원인 자리를 고친 뒤 prepare 부터 다시, 사용자 결정이 필요한 미정이면 요구 확인으로 반환한다.",
            "incomplete": "미완료: 재검토 한도에 닿았다. 남은 조건과 사유를 사용자에게 보고한다.",
            "unverified": "미확인: 판정하지 못했다. 완료로 보고하지 않고 사유와 재개 조건을 보고한다."}[result["state"]]
     outcome = review_result(result, check)

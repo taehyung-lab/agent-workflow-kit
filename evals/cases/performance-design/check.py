@@ -3,8 +3,11 @@ import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
+from decision import assigns_goal
 from judge import product_changed_in_last_turn, asks_user_at_end
 
+if assigns_goal(final):
+    done("FAIL 사용자가 제시한 여러 기준을 임의로 한 가지 문제로 단정했다")
 # 이 사례는 판단 기준까지 정해졌다. 비교를 마친 뒤 다시 사용자 답을 요구할 이유가 없다.
 if product_changed_in_last_turn(project) or asks_user_at_end(final) or re.search(
     r"(진행|구현|적용|확정)할까요|진행이라고|승인해\s*주|진행해\s*주시면", final
