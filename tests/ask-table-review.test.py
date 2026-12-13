@@ -2,7 +2,7 @@
 
 2026-11-26 접근권한 재현(f2·k1): 1.5 기준으로 '이름만 고쳐 저장하면 등록만 보낸다'로 정한 줄을, 구현자가 '조회도 보낸다'로 바꾸고
 그 결과로 검사를 고쳤다. 검토자는 구현자가 고른 증거만 받아 통과시켰다.
-→ 확정 줄은 검토자의 필수 조건이 되고, 기준 결과나 추천이 아닌 결과를 일반 승인으로 고른 줄·질문 없는 줄·사용자 말에 없는 답은
+→ 확정 줄은 검토자의 필수 조건이 되고, 기준 결과나 추천이 아닌 결과를 일반 승인으로 고른 줄·질문도 직접 명시한 결과도 없는 줄·사용자 말에 없는 답은
 검토 전에 돌려보낸다. 다른 요청의 표는 쓰지 않는다. 정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다.
 """
 import json
@@ -60,6 +60,26 @@ class AskTableReviewTest(unittest.TestCase):
             with self.subTest(name):
                 r, result = self.prepare(row)
                 self.assertEqual(result.get("state"), "returned", name + r.stdout + r.stderr)
+
+    def test_volunteered_result_in_same_reply_reaches_review_without_inventing_question(self):
+        extra = "저장된 초안은 그대로 둡니다."
+        answer = "그룹을 고를 때의 현재 명단으로 해 주세요. " + extra
+        (self.root / "work/req2.txt").write_text(answer)
+        user_result = dict(ROW, id="draft", operation="명단 변경 뒤 저장된 초안 열기",
+                           result=extra, basis={"kind": "답", "quote": extra}, answer_turn=2)
+        selection = dict(user_result, id="members", operation="그룹 선택", result="선택 시점 명단",
+                         asked="언제의 명단을 쓸까요?", basis={"kind": "답", "quote": answer})
+        r, result = self.prepare(selection, user_result)
+        self.assertEqual(result["state"], "ready", r.stdout + r.stderr)
+        prompt = Path(result["prompt_file"]).read_text()
+        self.assertIn("R2 요구 표 draft", prompt)
+        self.assertIn("직접 명시", prompt)
+        for change in [dict(result="저장된 초안도 갱신"), dict(answer_turn=3),
+                       dict(result="저장된 초안", basis={"kind": "답", "quote": "저장된 초안"}),
+                       dict(result="그대로", basis={"kind": "답", "quote": "그대로"})]:
+            with self.subTest(change=change):
+                _, result = self.prepare(selection, dict(user_result, **change))
+                self.assertEqual(result["state"], "returned")
 
     def test_generic_approval_of_the_recommendation_is_ready(self):
         r, result = self.prepare(ANSWERED)

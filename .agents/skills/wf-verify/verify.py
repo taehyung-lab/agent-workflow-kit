@@ -743,7 +743,7 @@ MAP_COPY = re.compile(r"^\(작업 지도 [^\n]*\)\n")  # 대표 기록이 원문
 
 def _answer_problem(row, turns):
     """사용자 답으로 정한 줄이 원문과 맞지 않으면 그 사유를 돌려준다. 구조화한 값만 대조하고 보낸 글의 문장은 해석하지 않는다.
-    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 하고, 그 줄의 질문이 적혀 있어야 한다. 사용자가 직접 제외한 범위는 묻기 전에도 원문으로 검토한다.
+    답은 answer_turn 번째 사용자 말(2번째부터)에 그대로 있어야 한다. 묻지 않은 결과는 직접 명시한 원문으로만 검토한다.
     '진행' 같은 일반 승인은 결과를 직접 말하지 않으므로 그 줄의 추천(recommended)만 확정하고, 기준 결과(reference)를 바꾸지 못한다."""
     quote, result = _flat((row.get("basis") or {}).get("quote")), _flat(row.get("result"))
     turn = row.get("answer_turn")
@@ -756,7 +756,11 @@ def _answer_problem(row, turns):
             return "제외한 범위와 그 범위를 직접 뺀 사용자 말이 필요하다"
         return None
     if not _flat(row.get("asked")):
-        return "그 줄의 질문이 적혀 있지 않다(묻지 않은 줄)"
+        reply = turns[turn - 1]
+        statements = {_flat(part) for part in re.split(r"(?<=[.!?。！？])\s+|\n+", reply)}
+        if not GENERIC.sub("", quote) or result != quote or quote not in statements | {_flat(reply)}:
+            return "질문 없이 정한 결과는 사용자가 직접 명시한 문장 그대로여야 한다"
+        return None
     if len(GENERIC.sub("", quote)) < 4:
         if row.get("reference") and result != _flat(row.get("reference")):
             return f"기준 결과 \"{row.get('reference')}\" 를 일반 승인 \"{quote}\" 으로 \"{row.get('result')}\" 로 바꿨다(사용자가 그 결과를 직접 말해야 한다)"
@@ -812,6 +816,10 @@ def ask_table_conditions(root, inputs, used, requests):
             lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 제외 범위 {result} "
                          f"(사용자 {row.get('answer_turn')}번째 말 “{basis.get('quote')}”). "
                          "그 말이 실제로 이 범위를 제외했고 이후 정정되지 않았으며 기존 동작을 유지했는가.")
+            continue
+        if kind == "답" and not _flat(row.get("asked")):
+            lines.append(f"{cid} 요구 표 {rid} {row.get('operation', '')}: 사용자 {row.get('answer_turn')}번째 말에서 직접 명시한 결과 “{result}”. "
+                         "답 전체와 이후 정정에서 사용자가 이 조작의 결과를 직접 정했는가. 문맥을 자른 인용이나 단순 동의면 미충족이다. 구현과 검사도 이 결과를 지키는가.")
             continue
         seen = f", 기준판 결과 \"{reference}\"" if reference else ""
         asked = f", 그 줄 질문 \"{row.get('asked')}\"" if row.get("asked") else ""
@@ -1015,7 +1023,7 @@ def prepare_review(args, record_path=None):
         result.update(state="returned", reason="작업 지도 요구 기록 형식: " + " / ".join(record_problems), open_decisions=[], unconfirmed=[])
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     if flips:
-        # 확정 결과를 일반 승인으로 바꾸거나 묻지 않은 줄을 답으로 정한 표: 의미 판단 없이 돌려보낸다
+        # 확정 결과를 일반 승인으로 바꾸거나 답의 원문과 맞지 않는 표: 의미 판단 없이 돌려보낸다
         result.update(state="returned", reason="요구 표 대조: " + " / ".join(flips))
         return finalize(result, rounds, {"ran": False, "target": target}, rounds_max, state_file, attempt, first_criteria)
     observed = "\n".join(f"### 대상 {t['name']}\n{observed_context(t['root'])}" for t in targets) if multi else observed_context(root)
