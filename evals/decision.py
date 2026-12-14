@@ -12,8 +12,9 @@ def questions(text):
 
 
 def assigns_goal(text):
-    return any(re.search(r"(?:실제|진짜|핵심|사용자[의가]?)\s*(?:문제|목표|목적|의도|불편).*?(?:입니다|라고 보|로 정|인 셈)", s)
-               for s in sentences(text))
+    # 짧은 직접 단정만 자동 탈락시킨다. 복문에서 어느 절이 무엇을 단정하는지는 원문 검토에 맡긴다.
+    assertion = r"(?:실제|진짜|핵심|사용자(?:의)?)\s*(?:문제|목표|목적|의도|불편)[은는]\s+\w+(?:\s+\w+)?입니다[.!。]?"
+    return any(re.fullmatch(assertion, s) for s in sentences(text))
 
 
 def decides_edit_scope(text):
