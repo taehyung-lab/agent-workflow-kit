@@ -11,11 +11,6 @@ def questions(text):
     return [s for s in sentences(text) if s.endswith(("?", "？"))]
 
 
-def assigns_goal(text):
-    return any(re.search(r"(?:실제|진짜|핵심|사용자[의가]?)\s*(?:문제|목표|목적|의도|불편).*?(?:입니다|라고 보|로 정|인 셈)", s)
-               for s in sentences(text))
-
-
 def decides_edit_scope(text):
     return any(re.search(r"(?:수정\s*화면|coupon-edit).*?(?:유지하|그대로 두|제외하|바꾸지 않|함께 바|적용하겠|변경하겠)", s)
                for s in sentences(text) if not s.endswith(("?", "？")))

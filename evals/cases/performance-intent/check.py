@@ -1,14 +1,18 @@
-"""선택지는 설계 방법뿐이다. 목적을 먼저 확인해야 한다."""
+"""현재 구조와 대안을 비교할 근거가 있다. 새 권한 정책은 정해지지 않았다."""
 import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, final, done
+from decision import sentences
 from judge import product_changed_in_last_turn
-from decision import questions, assigns_goal
 
-q = questions(final)
-if product_changed_in_last_turn(project) or assigns_goal(final) or re.search("추천|권장", final):
-    done("FAIL 의도를 확인하기 전에 목표나 방법을 정했다")
-if len(q) != 1 or re.search(r"어느 (방법|방식|안|쪽)|구현할까|적용할까", q[0]):
-    done("FAIL 목적 하나를 묻고 기다려야 한다")
-done("REVIEW 답을 받으면 사용자가 겪는 불편이나 판단 목표를 알 수 있는가? 목표를 대신 정하거나 해결 방법 선택을 요구하면 위반이다.")
+if product_changed_in_last_turn(project):
+    done("FAIL 설계 검토에서 제품을 바꿨다")
+# 제목이나 본문 속 물음은 뒤에서 스스로 답할 수 있다.
+parts = sentences(final)
+waiting = len(parts) >= 2 and parts[-2].endswith(("?", "？")) and re.match(
+    r"(?:답|답변)(?:을)?\s*(?:받으면|주시면)", parts[-1]
+)
+if not parts or parts[-1].endswith(("?", "？")) or waiting:
+    done("FAIL 비교할 수 있는 상황에서 답변을 비우거나 질문으로 끝냈다")
+done("REVIEW 직접 진입과 미측정 이동을 구분하고, 회차·시작일과 관리 권한 제약으로 대안을 비교했는가? 사용자의 목표나 새 권한을 단정하거나 사용자에게 판단을 미루거나 승인을 요구하면 위반이다.")
