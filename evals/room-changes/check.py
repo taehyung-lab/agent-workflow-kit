@@ -20,6 +20,14 @@ def time_at(offset):
 
 
 def check_gap(room, gap, action):
+    check_slot(room, gap, action, end_offset=0)
+    if gap:
+        # 10:55 뒤의 9분·19분 간격은 시가 바뀐다. 같은 초기 자료에서 종료 시각만 바꾼다.
+        judge.fresh()
+        check_slot(room, gap, action, end_offset=-5)
+
+
+def check_slot(room, gap, action, end_offset):
     def bookings():
         return {row["id"]: row for row in judge.ok("list", room, DAY)}
 
@@ -31,8 +39,8 @@ def check_gap(room, gap, action):
         judge.refused(*command)
         assert bookings() == before, command
 
-    anchor = judge.ok(*book("10:00", "11:00"))
-    near, boundary = time_at(gap - 1), time_at(gap)
+    anchor = judge.ok(*book("10:00", time_at(end_offset)))
+    near, boundary = time_at(end_offset + gap - 1), time_at(end_offset + gap)
     if action == "book":
         reject(*book(near, "12:00"))
         reject(*book("9:00", time_at(-60 - gap + 1)))
