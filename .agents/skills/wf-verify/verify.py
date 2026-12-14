@@ -54,7 +54,7 @@ VERIFIER_PROMPT = """당신은 별도 검증자다. 판정 대상은 아래 「�
 제품 파일·검사·기준을 고치지 않는다(고치면 이 판정은 무효로 처리된다). 저장소의 실행·검사 명령을 실행해 실제 결과로 판정하며, 그때 생기는 임시 산출물은 괜찮다.
 요구의 근거는 아래 사용자 원문과 저장소의 외부 계약뿐이다. 구현자가 정한 내용은 근거가 아니다. 구현자의 자기평가는 받지 않는다.
 판정 범위는 이 변경이 바꾼 동작과, 연결 근거(같은 함수·같은 출력·같은 계약을 쓴다)가 있는 기존 보장뿐이다. 연결 없는 기능은 보지 않는다.
-- 합의 조건이나 연결된 기존 보장을 깨는 반례를 찾으면 그 조건은 미충족이다.
+- 합의 조건이나 연결된 기존 보장을 깨는 반례를 찾으면 그 조건은 미충족이다. 제품 변경에서 독립적으로 확인한 입력이 프로젝트 검사의 빈틈을 드러내는지도 「검토자 기준」으로 확인한다. 검사 누락을 재현한 경우에만 conditions에 별도 검사 조건(예: V1)을 미충족으로 넣고 그 항목에 "missed_check": true를 표시해 RETURN한다. 재검토 때 같은 오류를 새 검사가 잡는지 확인한다.
 - 원문의 목표에서 핵심 성공·실패 시나리오를 세우고, 원문·외부 계약을 모두 지켜도 지도의 요구·검사를 통과한 채 목표가 깨지는 입력·사건 순서를 구성해 본다. 보장에 필요한 전제를 원문·계약·실행 결과와 대조한다. 그런 반례가 있으면 관련 요구·설계·검사 조건을 미충족으로 적고, evidence에 근거 위치와 반례의 입력→행동→관찰 결과를 적어 고칠 자리를 특정한다.
 - 새 요구가 있어야 성립하는 반례(원문이 정하지 않은 동작)는 판정을 막지 않고 out_of_scope 에 적는다.
 - 사용자 원문의 뒤 메시지가 결과·범위를 바꿨는데 작업 지도 기준에 없으면, 그 변경을 원문 조건(새 ID)으로 세워 판정한다. 원문·계획에 없는 동작(새 명령 등)이 추가됐으면 근거 없이 범위를 넓힌 것이므로 RETURN 이다.
@@ -113,11 +113,24 @@ def judge(final, required=()):
     out = {"out_of_scope": oos, "conditions": [{"id": c.get("id"), "result": c.get("result")} for c in conds if isinstance(c, dict)]}
     verdict = str(v.get("verdict", "")).strip().upper()
     if verdict == "RETURN":
-        reasons = str(v.get("return_reason") or "").strip() or [c for c in conds if isinstance(c, dict) and c.get("result") != "충족"]
-        return {**out, "state": "returned" if reasons else "unverified", "reason": "" if reasons else "사유 없는 RETURN"}
+        reason = str(v.get("return_reason") or "").strip()
+        failed = [c for c in conds if isinstance(c, dict) and c.get("result") != "충족"]
+        if not reason and not failed:
+            return {**out, "state": "unverified", "reason": "사유 없는 RETURN"}
+        recheck = []
+        for c in failed:
+            rid = str(c.get("id") or "").strip()
+            evidence = str(c.get("evidence") or "").strip()
+            if c.get("missed_check") is True and c.get("result") == "미충족" and re.fullmatch(ID, rid) and evidence:
+                recheck.append({"id": rid, "evidence": evidence})
+        detail = [f"{c['id']} {c['evidence']}" for c in recheck]
+        return {**out, "state": "returned", "reason": "\n".join(filter(None, [reason, *detail])) or "조건별 결과 확인",
+                "recheck": recheck}
     if verdict != "OK":
         return {**out, "state": "unverified", "reason": f"알 수 없는 verdict: {verdict or '없음'}"}
     problems = []
+    if any(isinstance(c, dict) and c.get("missed_check") is True for c in conds):
+        problems.append("OK인데 검사 누락이 남아 있다")
     if not conds:
         problems.append("조건별 결과가 없다")
     if bad_shape:
@@ -983,6 +996,11 @@ def prepare_review(args, record_path=None):
     changed = bool(definition_rel) and first_criteria.strip() != criteria.strip()
     note = ("\n주의: 1회차 검토 뒤 작업 지도의 기준이 바뀌었다. 바뀐 부분이 사용자 원문에 근거하는지 대조하고, 근거 없이 결과·범위를 바꿨으면 RETURN 한다. "
             f"1회차 기준:\n{first_criteria or '(없음)'}\n") if changed else ""
+    # 같은 시도에서 돌려보낸 재현만 이어 쓴다. 검토자의 해석은 사용자 결정이 아니다.
+    recheck = [case for review in ran if review.get("state") == "returned" for case in review.get("recheck", [])]
+    if recheck:
+        note += ("\n앞선 검토에서 돌려보낸 장면(참고 자료). 원문과 계약에 비춰 현재 사본에서 다시 판정한다. "
+                 "이전 답은 실행 근거가 아니다.\n" + json.dumps(recheck, ensure_ascii=False) + "\n")
     result["criteria_changed"] = changed
     vdir = keep / "target"
     # 대상마다(대상 표가 없으면 지도를 둔 저장소 하나) 판정 대상을 고정하고 기준 커밋을 꺼내 diff 를 만든다.
@@ -1051,7 +1069,7 @@ def prepare_review(args, record_path=None):
         result["ask_table"] = table_note
     pending, unknown = pending + table_pending, unknown + table_unknown
     conditions = '\n'.join([conditions, *internal, *table_lines]).strip()
-    required = sorted(set(ids(conditions) + requirement_ids) - set(pending + unknown))
+    required = sorted(set(ids(conditions) + requirement_ids + [c["id"] for c in recheck]) - set(pending + unknown))
     result.update(open_decisions=pending, unconfirmed=unknown, required=required)
     (keep / "criteria.txt").write_text(criteria, encoding="utf-8")
     (keep / "requests.json").write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
@@ -1134,7 +1152,7 @@ def finish_review(args, answer):
     if touched:
         result.update(state="unverified", reason="검토자가 판정 대상의 추적 파일을 바꿨다: " + " ".join(touched[:5]))
     elif verdict["state"] == "returned" and pd["ran_before"] + 1 >= rounds_max:
-        result.update(state="incomplete", reason=f"재검토 한도({rounds_max})에 닿았다: 마지막 판정 RETURN")
+        result.update(state="incomplete", reason=f"재검토 한도({rounds_max})에 닿았다: 마지막 판정 RETURN. {verdict['reason']}")
     else:
         result.update(state=verdict["state"], reason=verdict.get("reason", ""))
     if stale(pd):
@@ -1145,6 +1163,8 @@ def finish_review(args, answer):
     rounds = list(vstate.get("rounds", [])) if vstate.get("attempt") == pd["attempt"] else []  # 다른 시도의 회차와 섞지 않는다
     entry = {"ran": True, "target_state": result.get("target_state"), "target": pd["target"], "product": pd["start_print"], "inputs": pd.get("inputs"),
              "open_decisions": result["open_decisions"], "unconfirmed": result["unconfirmed"]}
+    if result["state"] == "returned" and verdict["recheck"]:
+        entry["recheck"] = verdict["recheck"]
     return finalize(result, rounds, entry, rounds_max, state_path, pd["attempt"], pd.get("first_criteria", ""), check)
 
 

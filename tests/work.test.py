@@ -23,6 +23,80 @@ class WorkTest(unittest.TestCase):
   return json.dumps({'verdict':'OK','conditions':[{'id':rid,'result':'충족','evidence':evidence} for rid in self.required]})
  def record(self):
   self.plan.write_text(json.dumps(self.data)); return self.runwork('record','--request',str(self.req),'--plan',str(self.plan))
+ def test_missed_case_reaches_builder_and_reviewer(self):
+  self.req.write_text('예약 사이에 10분을 비우고 정확히 10분은 허용한다.')
+  self.data['requirements'][0]['expect']=self.req.read_text()
+  self.data['checks'][0]['argv']=['python3','check.py']
+  product=self.repo/'booking.py'
+  product.write_text('def free(h, m): return h*60 + m - (10*60 + 55) >= 10\n')
+  check=self.repo/'check.py'
+  check.write_text('from booking import free\nassert free(11, 5)\n')
+  copy=self.root/'copy';copy.mkdir()
+  (copy/'booking.py').write_text(product.read_text().replace('*60','*100'))
+  def mutant():
+   return subprocess.run(['python3','-B','-c',check.read_text()],cwd=copy,capture_output=True,text=True)
+  self.assertEqual(mutant().returncode,0)
+  self.record();self.runwork('check')
+  rc,first=self.runwork('review');self.assertEqual(rc,0,first)
+  evidence='10:55→11:04 거절. 시각을 100진으로 바꾼 사본은 저장하고 기존 검사는 양쪽 모두 통과'
+  answer=self.root/'answer.txt'
+  answer.write_text(json.dumps({'verdict':'RETURN','return_reason':'간격 검사 누락',
+     'conditions':[{'id':'V1','result':'미충족','missed_check':True,'evidence':evidence},
+                   {'id':'V3','result':'미충족','evidence':'OTHER-DEFECT'},
+                   {'id':'V2','result':'충족','evidence':'OTHER-PASS'}],
+     'out_of_scope':['OTHER-POLICY']}))
+  rc,result=self.runwork('review','--answer',str(answer))
+  self.assertEqual(rc,3,result)
+  self.assertIn(evidence,result['reason'])
+  check.write_text(check.read_text()+'assert not free(11, 4)\n')
+  self.assertIn('AssertionError',mutant().stderr)
+  self.runwork('check')
+  rc,again=self.runwork('review');self.assertEqual(rc,0,again)
+  prompt=Path(again['prompt_file']).read_text()
+  self.assertIn(evidence,prompt)
+  self.assertNotIn('OTHER-DEFECT',prompt)
+  self.assertNotIn('OTHER-PASS',prompt)
+  self.assertNotIn('OTHER-POLICY',prompt)
+  self.assertIn('V1',self.required)
+  answer.write_text(self.review_answer('정상 통과, 같은 사본에서 경계 검사 실패'))
+  rc,done=self.runwork('review','--answer',str(answer))
+  self.assertEqual((rc,done['completion']),(0,'verified'),done)
+
+ def test_claimed_pass_cannot_hide_missed_check(self):
+  self.record();self.runwork('check')
+  self.runwork('review')
+  answer=self.root/'answer.txt'
+  payload=json.loads(self.review_answer('pass'))
+  payload['conditions'][0]['missed_check']=True
+  answer.write_text(json.dumps(payload))
+  rc,result=self.runwork('review','--answer',str(answer))
+  self.assertEqual((rc,result['completion']),(5,'unverified'))
+
+ def test_direct_review_needs_recheck_and_new_request_starts_clean(self):
+  tool=str(TOOL.with_name('verify.py'))
+  def prepare():
+   r=subprocess.run(['python3',tool,'prepare','--request',str(self.req),'--output',str(self.req)],
+                    cwd=self.repo,capture_output=True,text=True,check=True)
+   return json.loads(r.stdout)
+  def finish(review,answer):
+   return subprocess.run(['python3',tool,'finish','--round',review['kept'],'--check','PASS'],
+                         cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
+  first=prepare()
+  self.assertEqual(finish(first,{'verdict':'RETURN','conditions':[
+   {'id':'V7','result':'미충족','missed_check':True,'evidence':'REPLAY-ONLY'},
+   {'id':'V8','result':'미확인','missed_check':True,'evidence':'UNKNOWN-ONLY'}]}).returncode,3)
+  second=prepare()
+  prompt=Path(second['prompt_file']).read_text()
+  self.assertIn('REPLAY-ONLY',prompt)
+  self.assertNotIn('UNKNOWN-ONLY',prompt)
+  missed=finish(second,{'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'pass'}]})
+  self.assertEqual(missed.returncode,5,missed.stdout)
+  self.assertIn('V7',json.loads(missed.stdout)['reason'])
+  self.req.write_text('새로운 요청')
+  fresh=prepare()
+  self.assertNotIn('REPLAY-ONLY',Path(fresh['prompt_file']).read_text())
+  self.assertEqual(fresh['round'],1)
+
  def test_record_and_check(self):
   rc,r=self.record();self.assertEqual(rc,0);self.assertEqual((self.work/'sources/0001.txt').read_bytes(),self.req.read_bytes())
   rc,r=self.runwork('check');self.assertEqual(r['check'],'PASS');self.assertEqual(r['completion'],'review-missing');self.assertNotEqual(rc,0)
