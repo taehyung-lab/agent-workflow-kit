@@ -38,18 +38,24 @@ class WorkTest(unittest.TestCase):
   self.assertEqual(mutant().returncode,0)
   self.record();self.runwork('check')
   rc,first=self.runwork('review');self.assertEqual(rc,0,first)
-  evidence='10:55→11:04 거절. 시각을 100진으로 바꾼 사본은 저장하고 기존 검사는 양쪽 모두 통과'
+  evidence='10:55→11:04 거절. 시각을 100진으로 바꾼 사본은 허용하고 기존 검사는 양쪽 모두 통과'
+  second='10:55→11:00 거절. 100진 계산 사본은 허용하고 기존 검사는 양쪽 모두 통과'
   answer=self.root/'answer.txt'
   answer.write_text(json.dumps({'verdict':'RETURN','return_reason':'간격 검사 누락',
      'conditions':[{'id':'V1','result':'미충족','missed_check':True,'evidence':evidence},
                    {'id':'V3','result':'미충족','evidence':'OTHER-DEFECT'},
-                   {'id':'V2','result':'충족','evidence':'OTHER-PASS'}],
+                   {'id':'V4','result':'충족','evidence':'OTHER-PASS'},
+                   {'id':'V2','result':'미충족','missed_check':True,'evidence':second}],
      'out_of_scope':['OTHER-POLICY']}))
   rc,result=self.runwork('review','--answer',str(answer))
   self.assertEqual(rc,3,result)
   self.assertIn(evidence,result['reason'])
-  check.write_text(check.read_text()+'assert not free(11, 4)\n')
-  self.assertIn('AssertionError',mutant().stderr)
+  self.assertIn(second,result['reason'])
+  original=check.read_text()
+  for minute in (4,0):
+   check.write_text(original+f'assert not free(11, {minute})\n')
+   self.assertIn('AssertionError',mutant().stderr)
+  check.write_text(original+'assert not free(11, 4)\nassert not free(11, 0)\n')
   self.runwork('check')
   rc,again=self.runwork('review');self.assertEqual(rc,0,again)
   prompt=Path(again['prompt_file']).read_text()
@@ -57,8 +63,10 @@ class WorkTest(unittest.TestCase):
   self.assertNotIn('OTHER-DEFECT',prompt)
   self.assertNotIn('OTHER-PASS',prompt)
   self.assertNotIn('OTHER-POLICY',prompt)
+  self.assertIn(second,prompt)
   self.assertIn('V1',self.required)
-  answer.write_text(self.review_answer('정상 통과, 같은 사본에서 경계 검사 실패'))
+  self.assertIn('V2',self.required)
+  answer.write_text(self.review_answer('재검토한 두 조건의 정상 통과와 사본 실패'))
   rc,done=self.runwork('review','--answer',str(answer))
   self.assertEqual((rc,done['completion']),(0,'verified'),done)
 
@@ -83,18 +91,19 @@ class WorkTest(unittest.TestCase):
                          cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
   first=prepare()
   self.assertEqual(finish(first,{'verdict':'RETURN','conditions':[
-   {'id':'V7','result':'미충족','missed_check':True,'evidence':'REPLAY-ONLY'},
+   {'id':'V1','result':'미충족','missed_check':True,'evidence':'reproduce-V1'},
+   {'id':'V2','result':'미충족','missed_check':True,'evidence':'reproduce-V2'},
    {'id':'V8','result':'미확인','missed_check':True,'evidence':'UNKNOWN-ONLY'}]}).returncode,3)
   second=prepare()
   prompt=Path(second['prompt_file']).read_text()
-  self.assertIn('REPLAY-ONLY',prompt)
+  self.assertIn('reproduce-V1',prompt)
   self.assertNotIn('UNKNOWN-ONLY',prompt)
-  missed=finish(second,{'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'pass'}]})
+  missed=finish(second,{'verdict':'OK','conditions':[{'id':rid,'result':'충족','evidence':'pass'} for rid in ('TV1','V1')]})
   self.assertEqual(missed.returncode,5,missed.stdout)
-  self.assertIn('V7',json.loads(missed.stdout)['reason'])
+  self.assertIn('V2',json.loads(missed.stdout)['reason'])
   self.req.write_text('새로운 요청')
   fresh=prepare()
-  self.assertNotIn('REPLAY-ONLY',Path(fresh['prompt_file']).read_text())
+  self.assertNotIn('reproduce-',Path(fresh['prompt_file']).read_text())
   self.assertEqual(fresh['round'],1)
 
  def test_record_and_check(self):
