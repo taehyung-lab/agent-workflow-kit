@@ -9,6 +9,7 @@ ng() { failed=$((failed+1)); printf 'FAIL %s\n' "$1"; }
 kitdir=$(cd -- "$here/.." && pwd -P)
 REF=$(git -C "$kitdir" rev-parse HEAD)
 python3 -I "$kitdir/tests/selftest-snapshot.test.py" && ok "전체 시험 고정본 격리" || ng "전체 시험 고정본 격리"
+python3 -I "$here/room-changes/test.py" && ok "회의실 연속 변경과 잘못된 사본" || ng "회의실 연속 변경"
 # 교체한 환경과 이를 공유하는 사례가 실제로 준비되는지 확인한다(표본 판정만으로는 끊긴 source 경로를 못 찾는다).
 for fixture in cases/button-followthrough cases/recommend-from-context holdout/recommend-missing-goal; do
   fixture_dir=$(mktemp -d)
