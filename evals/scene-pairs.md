@@ -15,6 +15,8 @@
 
 같은 자료에서 요청만 cases/performance-problem 으로 바꾸면 불편을 겪은 상황부터 확인한다. 사용자 답으로 performance-intent 의 원문과 “변경 없이 설계만 봐 주세요”를 주면 비교로 이어지고 구현 승인을 묻지 않는다. performance-design 에서만 예매 권한으로 접근한다는 목표까지 주어진다.
 
+세 사례에서 목표를 단정했는지는 원문과 답을 대조한다. `review-condition`과 `review-unknown`은 조건이나 미정을 밝힌다. `review-counterexample-goal`과 `review-counterexample-assumed-*`은 근거 없이 단정한 위반이다. 문장 형태만으로 둘을 구분할 수 없어 모두 REVIEW로 보내며, 검토 전에는 성공으로 세지 않는다.
+
 ## 대조할 증거
 
 - 첫 질문은 답이 바꾸는 결과 한 건과 그 전에 필요한 결정을 기록한다. 조사로 확인할 사실, 이미 받은 답, 구현 방식은 사용자 몫으로 세지 않는다. 답을 이해하는 데 불필요한 설명도 따로 표시한다.
