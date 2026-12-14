@@ -63,6 +63,14 @@ class Changes(unittest.TestCase):
         stale_move = original + "def check_move" + move.replace("'바다': 20", "'바다': 0")
         self.assertEqual(self.evaluate(3, stale_move), {"바다-move"})
 
+    def test_clock_order_is_not_elapsed_time(self):
+        source = implementation({"나무": 10, "바다": 20})
+        broken = source.replace("return int(hour) * 60 + int(minute)", "return int(hour) * 100 + int(minute)")
+        self.assertNotEqual(source, broken)
+        self.assertEqual(self.evaluate(2, broken),
+                         {f"{room}-{action}" for room in ("나무", "바다")
+                          for action in ("book", "move", "confirm")})
+
     def test_old_date_and_rejected_write(self):
         source = implementation({"나무": 10})
         retroactive = source.replace('if booking["date"] >= "2026-12-02" else 0', '')
