@@ -42,6 +42,11 @@ echo changed >> "$tmp/team/.agents/skills/improve/SKILL.md"
 reject --status "$tmp/team"
 echo bad > "$tmp/team/.agents/agent-workflow-kit.version"
 reject --status "$tmp/team"
+unlink "$HOME/.claude/skills/review"
+reject --status "$tmp/app"
+run --global
+test "$HOME/.claude/skills/review" -ef "$kit/.agents/skills/review"
+run --status "$tmp/app" | grep 'global.*v1.1.0'
 unlink "$HOME/.agents/skills/wf"
 reject --status "$tmp/app"
 ln -s "$tmp/app" "$HOME/.agents/skills/wf"
