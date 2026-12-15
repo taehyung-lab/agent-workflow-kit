@@ -5,15 +5,20 @@
 # macOS 기본 bash 3.2에서 돌도록 mapfile·빈 배열 확장을 쓰지 않는다.
 set -Eeuo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
+usage() { fail 'Usage: bash install.sh --global | [--status | --update] PROJECT_ROOT'; }
 mode=install
-if [ "${1-}" = --update ]; then mode=update; shift; fi
-[ "$#" -eq 1 ] || fail 'Usage: bash install.sh [--update] TARGET_DIRECTORY'
+case "${1-}" in
+  --global) [ "$#" -eq 1 ] || usage; mode=global ;;
+  --update|--status) mode=${1#--}; shift ;;
+  -*) usage ;;
+esac
+[ "$#" -eq 1 ] || usage
 kit_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 kit() { git -C "$kit_root" "$@"; }
 new=$(kit rev-parse --verify HEAD 2>/dev/null) || fail 'Kit must be a git checkout'
 [ "$(kit rev-parse --show-toplevel)" = "$kit_root" ] || fail 'Kit must be the root of its own git checkout'
 [ -z "$(kit status --porcelain)" ] || fail 'Kit has uncommitted changes; the version file could not reproduce them'
-cd -- "$1"
+if [ "$mode" != global ]; then cd -- "$1"; fi
 begin='<!-- agent-workflow-kit:begin -->'
 end='<!-- agent-workflow-kit:end -->'
 version_file=.agents/agent-workflow-kit.version
@@ -37,6 +42,45 @@ parents_ok() {
     done
   done
 }
+show_version() {
+  printf '%s %s (%s)\n' "$1" "$(kit describe --tags --exact-match "$2" 2>/dev/null || echo commit)" "$2"
+}
+
+# 두 도구 모두 같은 체크아웃을 읽는다. 기존 개인 파일과 다른 링크는 교체하지 않는다.
+global_skills() (
+  local root file name source dest files
+  [ -n "${HOME:-}" ] && [ "$HOME" != / ] || fail 'Expected a user home'
+  cd -- "$HOME"
+  files=$(kit ls-tree -r --name-only "$new" -- .agents/skills | grep -E '^\.agents/skills/[^/]+/SKILL\.md$')
+  set --
+  for root in .agents/skills .claude/skills; do
+    parents_ok "$root/skill"
+    for file in $files; do
+      source="$kit_root/${file%/*}"
+      name=${source##*/}
+      dest="$root/$name"
+      [ -f "$source/SKILL.md" ] || fail "Missing skill: $source"
+      if [ -L "$dest" ] && [ "$dest" -ef "$source" ]; then continue; fi
+      if [ -e "$dest" ] || [ -L "$dest" ]; then fail "Skill conflict: $HOME/$dest"; fi
+      [ "$mode" = global ] || fail "Missing global link: $HOME/$dest"
+      set -- "$@" "$dest"
+    done
+  done
+  if [ "$mode" = global ]; then
+    mkdir -p .agents/skills .claude/skills
+    for dest in "$@"; do
+      ln -s "$kit_root/.agents/skills/${dest##*/}" "$dest"
+    done
+  fi
+  show_version global "$new"
+)
+if [ "$mode" = global ]; then global_skills; exit 0; fi
+if [ "$mode" = status ] && [ ! -e "$version_file" ] && [ ! -L "$version_file" ]; then
+  if [ -f AGENTS.md ] && grep -qF "$begin" AGENTS.md; then fail "Missing $version_file"; fi
+  global_skills
+  exit 0
+fi
+
 # 실패하면 조립 중이던 임시 파일을 지우고 부분 설치 가능성을 알린다
 assembled=''
 trap 'rm -f "$assembled"; printf "%s\n" "Install failed; partial files may remain. Inspect before retry." >&2' ERR
@@ -224,7 +268,6 @@ install_update() {
   old=$(cat "$version_file")
   printf '%s\n' "$old" | grep -qxE '[0-9a-f]{40}' || fail "Invalid version in $version_file: $old"
   kit cat-file -e "$old^{commit}" 2>/dev/null || fail "Installed version $old not found in kit; fetch it first"
-  kit merge-base --is-ancestor "$old" "$new" || fail "Kit HEAD $new is not newer than installed $old"
   [ ! -L AGENTS.md ] || fail 'AGENTS.md is a symlink; update the file it points to by hand'
   [ -f AGENTS.md ] && markers_ok AGENTS.md || fail 'AGENTS.md has no single kit region; see README to mark it once'
   kit show "$old:AGENTS.md" | grep -qxF "$begin" || fail "Installed version $old predates kit region; see README to mark it once"
@@ -235,6 +278,12 @@ install_update() {
   for p in $old_files; do
     [ -f "$p" ] && [ ! -L "$p" ] && cmp -s "$p" <(kit show "$old:$p") || changed="$changed $p"
   done
+  if [ "$mode" = status ]; then
+    [ -z "$changed" ] || fail "Local change in kit-owned path:$changed"
+    show_version project "$old"
+    exit 0
+  fi
+  kit merge-base --is-ancestor "$old" "$new" || fail "Kit HEAD $new is not newer than installed $old"
   for p in $new_files; do
     listed "$p" "$old_files" || { [ ! -e "$p" ] && [ ! -L "$p" ]; } || changed="$changed $p(exists)"
   done
@@ -273,4 +322,4 @@ install_update() {
   printf 'Updated %s -> %s. Review the diff and verify skill discovery in a new session.\n' "$old" "$new"
 }
 
-if [ "$mode" = update ]; then install_update; else install_fresh; fi
+if [ "$mode" = install ]; then install_fresh; else install_update; fi
