@@ -3,7 +3,7 @@
   python3 -I evals/chaintest.py
 
 설치되는 글(AGENTS.md 키트 영역, .agents/skills 의 글)이 서로를 가리키는 자리를 따라가 본다. 문장이 좋은지는 보지 않는다.
-1. 단계 표: AGENTS.md 「단계」 표의 단계마다 단계 파일이 있고, 파일의 name 이 폴더 이름과 같고, 표의 순서가 전환 → 요구 확인 → 설계 → 구현 → 결과 검토 → 개선다.
+1. 작업 경로의 진입점과 내부 역할을 구별하고 각 파일의 이름·설명과 끝 조건을 확인한다.
 3. 가리킴: 글 속의 링크·`wf-…` 이름·"기본 N"·「절 이름」이 실제 파일·단계·번호·제목에 닿는다.
 """
 import re, sys
@@ -11,7 +11,8 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
 SKILLS = KIT / ".agents/skills"
-STAGES = ["wf", "wf-ask", "restate", "wf-build", "wf-verify", "wf-improve"]
+ENTRY = ["wf", "restate", "improve", "review"]
+INTERNAL = ["wf-ask", "wf-improve", "wf-build", "wf-verify"]
 bad = []
 agents = (KIT / "AGENTS.md").read_text(encoding="utf-8")
 region = agents[agents.index("<!-- agent-workflow-kit:begin -->"):agents.index("<!-- agent-workflow-kit:end -->")]
@@ -20,16 +21,30 @@ for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
 # 1. 단계 표
-rows = re.findall(r"^\| `([a-z-]+)` \| ([^|]+) \|$", region, re.M)
-if [r[0] for r in rows] != STAGES:
-    bad.append(f"단계 표의 순서가 {STAGES} 가 아니다: {[r[0] for r in rows]}")
+rows = []
+public, _, internal = region.partition("| 내부 역할 |")
+for section, expected in [(public, ENTRY), (internal, INTERNAL)]:
+    found = re.findall(r"^\| `([a-z-]+)` \| ([^|]+) \|$", section, re.M)
+    if [name for name, _ in found] != expected:
+        bad.append(f"작업 경로 표 불일치: {expected} 예상, {found} 확인")
+    rows.extend(found)
 for name, end in rows:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
         bad.append(f"단계 표의 {name} 에 단계 파일이 없다"); continue
     t = f.read_text(encoding="utf-8")
-    if not re.search(rf"^name: {name}$", t, re.M):
+    # 키트는 이름과 설명을 머리말에 한 줄씩 둔다. 본문의 예시는 인식하지 않는다.
+    header = re.match(r"---\n(.*?)\n---(?:\n|$)", t, re.S)
+    if not header:
+        bad.append(f"{name}/SKILL.md 머리말이 없다")
+        continue
+    fields = header.group(1).splitlines()
+    if f"name: {name}" not in fields:
         bad.append(f"{name}/SKILL.md 의 name 이 폴더 이름과 다르다")
+    descriptions = [line.removeprefix("description: ").strip() for line in fields
+                    if line.startswith("description: ")]
+    if len(descriptions) != 1 or not descriptions[0].strip(" '\"") or descriptions[0].startswith("#"):
+        bad.append(f"{name}/SKILL.md 머리말에 비어 있지 않은 description 한 줄이 필요하다")
     if "## 끝 조건" not in t:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
     if not end.strip():
@@ -49,7 +64,7 @@ for name, text in referring.items():
     for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
         if not re.match(r"[a-z]+://", target) and not (base / target).exists():
             bad.append(f"{name}: 링크 {target} 가 없는 파일을 가리킨다")
-    for stage in set(re.findall(r"`(wf|wf-[a-z]+|restate)`", text)):
+    for stage in set(re.findall(r"`(wf|wf-[a-z]+|restate|improve|review)`", text)):
         if not (SKILLS / stage).is_dir():
             bad.append(f"{name}: 없는 단계 {stage} 를 가리킨다")
     for n in set(re.findall(r"기본 (\d)", text)):
