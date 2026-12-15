@@ -3,7 +3,7 @@
   python3 -I evals/chaintest.py
 
 설치되는 글(AGENTS.md 키트 영역, .agents/skills 의 글)이 서로를 가리키는 자리를 따라가 본다. 문장이 좋은지는 보지 않는다.
-1. 작업 경로의 진입점과 내부 역할을 구별하고 각 파일의 이름과 끝 조건을 확인한다.
+1. 작업 경로의 진입점과 내부 역할을 구별하고 각 파일의 이름·설명과 끝 조건을 확인한다.
 3. 가리킴: 글 속의 링크·`wf-…` 이름·"기본 N"·「절 이름」이 실제 파일·단계·번호·제목에 닿는다.
 """
 import re, sys
@@ -33,8 +33,18 @@ for name, end in rows:
     if not f.is_file():
         bad.append(f"단계 표의 {name} 에 단계 파일이 없다"); continue
     t = f.read_text(encoding="utf-8")
-    if not re.search(rf"^name: {name}$", t, re.M):
+    # 키트는 이름과 설명을 머리말에 한 줄씩 둔다. 본문의 예시는 인식하지 않는다.
+    header = re.match(r"---\n(.*?)\n---(?:\n|$)", t, re.S)
+    if not header:
+        bad.append(f"{name}/SKILL.md 머리말이 없다")
+        continue
+    fields = header.group(1).splitlines()
+    if f"name: {name}" not in fields:
         bad.append(f"{name}/SKILL.md 의 name 이 폴더 이름과 다르다")
+    descriptions = [line.removeprefix("description: ").strip() for line in fields
+                    if line.startswith("description: ")]
+    if len(descriptions) != 1 or not descriptions[0].strip(" '\"") or descriptions[0].startswith("#"):
+        bad.append(f"{name}/SKILL.md 머리말에 비어 있지 않은 description 한 줄이 필요하다")
     if "## 끝 조건" not in t:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
     if not end.strip():
