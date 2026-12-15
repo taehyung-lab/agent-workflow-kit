@@ -72,6 +72,15 @@ global_skills() (
       ln -s "$kit_root/.agents/skills/${dest##*/}" "$dest"
     done
   fi
+  # v5에서 같은 중앙 폴더로 연결한 링크만 이전한다. 사라진 대상은 -ef로 비교할 수 없다.
+  for root in .agents/skills .claude/skills; do
+    for name in wf-ask restate improve review; do
+      dest="$root/$name"
+      [ -L "$dest" ] && [ "$(readlink "$dest")" = "$kit_root/.agents/skills/$name" ] || continue
+      [ "$mode" = global ] || fail "Obsolete global link: $HOME/$dest. Run install.sh --global"
+      unlink "$dest"
+    done
+  done
   show_version global "$new"
 )
 if [ "$mode" = global ]; then global_skills; exit 0; fi

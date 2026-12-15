@@ -1,5 +1,5 @@
 ---
-name: review
+name: wf-review
 description: 이미 작성한 변경을 독립 검토해 실제 결함과 영향, 검사 누락과 미확인을 보고한다. 수정하지 않는다.
 ---
 
