@@ -47,6 +47,14 @@ ln -s "$kit/.agents/skills/restate" "$HOME/.agents/skills/restate"
 reject --status "$tmp/app"
 test -L "$HOME/.agents/skills/restate"
 run --global
+# Claude에서 같은 이름의 개인 스킬로 이어지는 링크도 보존한다.
+mkdir "$HOME/mine"
+ln -s "$HOME/mine" "$HOME/.agents/skills/wf-ask"
+ln -s ../../.agents/skills/wf-ask "$HOME/.claude/skills/wf-ask"
+run --global
+for tool in .agents .claude; do
+  test "$HOME/$tool/skills/wf-ask" -ef "$HOME/mine"
+done
 for tool in .agents .claude; do
   for name in wf wf-define wf-design wf-improve wf-review wf-build wf-verify; do
     test "$HOME/$tool/skills/$name" -ef "$kit/.agents/skills/$name"
