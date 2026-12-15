@@ -11,9 +11,12 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
 SKILLS = KIT / ".agents/skills"
-ENTRY = ["wf", "restate", "improve", "review"]
-INTERNAL = ["wf-ask", "wf-improve", "wf-build", "wf-verify"]
+ENTRY = ["wf", "wf-define", "wf-improve", "wf-design", "wf-review"]
+INTERNAL = ["wf-build", "wf-verify"]
 bad = []
+installed = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
+if installed != set(ENTRY + INTERNAL):
+    bad.append(f"설치 역할 차이: {installed ^ set(ENTRY + INTERNAL)}")
 agents = (KIT / "AGENTS.md").read_text(encoding="utf-8")
 region = agents[agents.index("<!-- agent-workflow-kit:begin -->"):agents.index("<!-- agent-workflow-kit:end -->")]
 texts = {"AGENTS.md": region}
