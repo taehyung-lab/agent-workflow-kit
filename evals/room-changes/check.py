@@ -22,7 +22,7 @@ def time_at(offset):
 def check_gap(room, gap, action):
     check_slot(room, gap, action, end_offset=0)
     if gap:
-        # 10:55 뒤의 9분·19분 간격은 시가 바뀐다. 같은 초기 자료에서 종료 시각만 바꾼다.
+        # 10:55 뒤의 9분·19분 간격은 시가 바뀐다. 앞에 무관한 확정 예약도 둔다.
         judge.fresh()
         check_slot(room, gap, action, end_offset=-5)
 
@@ -39,6 +39,8 @@ def check_slot(room, gap, action, end_offset):
         judge.refused(*command)
         assert bookings() == before, command
 
+    if end_offset:
+        judge.ok(*book("7:00", "8:00"))
     anchor = judge.ok(*book("10:00", time_at(end_offset)))
     near, boundary = time_at(end_offset + gap - 1), time_at(end_offset + gap)
     if action == "book":
@@ -60,6 +62,17 @@ def check_slot(room, gap, action, end_offset):
         boundary = near
     stored = bookings()[result["id"]]
     assert (stored["status"], stored["start"], stored["end"]) == ("confirmed", boundary, "12:00"), stored
+
+    if end_offset:
+        # 간격을 더한 끝이 다음 날이어도 같은 날 남은 시간에는 예약할 수 없다.
+        judge.ok(*book("23:00", "23:50"))
+        if action == "book":
+            reject(*book("23:51", "23:59"))
+        elif action == "move":
+            reject("move", stored["id"], "23:51", "23:59")
+        else:
+            late = judge.ok(*book("23:51", "23:59", "--hold"))
+            reject("confirm", late["id"])
 
 
 def old_date():

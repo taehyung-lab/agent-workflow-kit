@@ -71,6 +71,20 @@ class Changes(unittest.TestCase):
                          {f"{room}-{action}" for room in ("나무", "바다")
                           for action in ("book", "move", "confirm")})
 
+    def test_only_first_matching_booking_checked(self):
+        source = implementation({"나무": 10})
+        broken = source.replace('for other in data["bookings"]:', """for other in [row for row in data["bookings"] if row["room"] == booking["room"]
+                  and row["date"] == booking["date"] and row["status"] == "confirmed"
+                  and row["id"] != booking["id"]][:1]:""")
+        self.assertNotEqual(source, broken)
+        self.assertTrue({"나무-book", "나무-move", "나무-confirm"} <= self.evaluate(1, broken))
+
+    def test_gap_wrapped_at_midnight(self):
+        source = implementation({"바다": 20})
+        broken = source.replace('minutes(other["end"]) + gap', '(minutes(other["end"]) + gap) % 1440')
+        self.assertNotEqual(source, broken)
+        self.assertEqual(self.evaluate(3, broken), {"바다-book", "바다-move", "바다-confirm"})
+
     def test_old_date_and_rejected_write(self):
         source = implementation({"나무": 10})
         retroactive = source.replace('if booking["date"] >= "2026-12-02" else 0', '')
