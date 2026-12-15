@@ -73,4 +73,23 @@ reject --status "$tmp/app"
 ln -s "$tmp/app" "$HOME/.agents/skills/wf"
 reject --global
 test "$HOME/.agents/skills/wf" -ef "$tmp/app"
+# 실제 v5 고정판의 사용자 파일은 유지하고 키트 명령만 교체한다.
+old="$tmp/v5"
+mkdir "$old" "$tmp/pinned"
+git -C "$src" archive v5.5.0 | tar -xf - -C "$old"
+git -C "$old" init -q
+git -C "$old" add -A
+git -C "$old" -c user.name=test -c user.email=test@example.org commit -qm v5
+bash "$old/install.sh" "$tmp/pinned" >/dev/null
+echo keep > "$tmp/pinned/.agents/skills/restate/notes.md"
+git -C "$old" rm -qr .agents
+cp -R "$src/.agents" "$src/AGENTS.md" "$src/CLAUDE.md" "$src/install.sh" "$old/"
+git -C "$old" add -A
+git -C "$old" -c user.name=test -c user.email=test@example.org commit -qm v6
+bash "$old/install.sh" --update "$tmp/pinned" >/dev/null
+test "$(cat "$tmp/pinned/.agents/skills/restate/notes.md")" = keep
+for name in wf-ask restate improve review; do
+  test ! -e "$tmp/pinned/.agents/skills/$name/SKILL.md"
+done
+bash "$old/install.sh" --status "$tmp/pinned" | grep project
 echo 'global, project, update and collision checks passed'

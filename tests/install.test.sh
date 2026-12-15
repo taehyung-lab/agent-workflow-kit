@@ -211,6 +211,13 @@ assert d == want, (d, want)
 PY
 }
 
+# v3의 승인 관문과 그 캐시가 남아 있으면 안 된다. v6은 같은 폴더에 설계 지침만 둔다.
+design_skill_only() {
+  local dir="$1/.agents/skills/wf-design"
+  cmp -s "$src/.agents/skills/wf-design/SKILL.md" "$dir/SKILL.md" &&
+    [ "$(find "$dir" -mindepth 1 -print)" = "$dir/SKILL.md" ]
+}
+
 # 훅: 처음 설치는 정보 훅 항목 하나만 더하고, 기존 훅·권한 설정은 그대로 둔다(파일 쓰기·명령 허용은 각 도구의 권한 설정이 맡는다)
 t="$tmp/hooks-fresh"; mkdir -p "$t/.claude" "$t/.codex"
 printf '{"permissions": {"defaultMode": "plan"},\n "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}' > "$t/.claude/settings.json"
@@ -222,7 +229,7 @@ if install "$t" && grep -q 'information only' "$tmp/out" && install "$t2" \
   && [ "$(cat "$t/.codex/hooks.json")" = "$codex_before" ] \
   && kit_hook_ok "$t2/.claude/settings.json" '{}' && [ ! -e "$t2/.codex" ] \
   && grep -q 'CLAUDE_PROJECT_DIR' "$t2/.claude/settings.json" && grep -q 'context.py inspect' "$tmp/out" \
-  && [ ! -e "$t2/.agents/skills/wf-design" ] && [ -f "$t2/.agents/skills/wf-context/context.py" ]; then ok "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; else ng "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; cat "$tmp/err"; fi
+  && design_skill_only "$t2" && [ -f "$t2/.agents/skills/wf-context/context.py" ]; then ok "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; else ng "fresh install adds only the Claude SessionStart information hook, no Codex hook, keeps existing hooks and permissions"; cat "$tmp/err"; fi
 
 # 훅 명령: python3·git 이 없거나 키트 파일이 없어도 아무것도 내지 않고 0. 있으면 정보 JSON 을 내고 0(git 저장소가 아니어도)
 cmd_of() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(h["command"] for g in d["hooks"]["SessionStart"] for h in g["hooks"] if "wf-context" in h["command"]))' "$1"; }
@@ -279,7 +286,7 @@ assert x == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-st
   if bash "$ok_kit/install.sh" --update "$t" >"$tmp/out" 2>"$tmp/err" \
     && [ "$(gates "$t/.claude/settings.json")" = 0 ] && [ "$(gates "$t/.codex/hooks.json")" = 0 ] && settings_ok \
     && grep -q 'Removed old approval gate hook entries from .claude/settings.json' "$tmp/out" \
-    && [ ! -e "$t/.agents/skills/wf-design" ] && [ -f "$t/.agents/skills/wf-verify/verify.py" ] \
+    && design_skill_only "$t" && [ -f "$t/.agents/skills/wf-verify/verify.py" ] \
     && [ "$(cat "$t/.agents/agent-workflow-kit.version")" = "$new_sha" ] \
     && cmp -s <(region < "$t/AGENTS.md") <(region < "$src/AGENTS.md"); then ok "upgrade from $old_ref removes only gate hook entries, adds the information hook, keeps formatter hook, same-group hook, plugins, permissions"; else ng "upgrade from $old_ref removes only gate hook entries, adds the information hook, keeps formatter hook, same-group hook, plugins, permissions"; cat "$tmp/err"; fi
   before=$(snap "$t")
