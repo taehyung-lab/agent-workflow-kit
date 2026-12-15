@@ -997,7 +997,7 @@ def prepare_review(args, record_path=None):
     note = ("\n주의: 1회차 검토 뒤 작업 지도의 기준이 바뀌었다. 바뀐 부분이 사용자 원문에 근거하는지 대조하고, 근거 없이 결과·범위를 바꿨으면 RETURN 한다. "
             f"1회차 기준:\n{first_criteria or '(없음)'}\n") if changed else ""
     # 같은 시도에서 돌려보낸 재현만 이어 쓴다. 검토자의 해석은 사용자 결정이 아니다.
-    recheck = [case for review in ran if review.get("state") == "returned" for case in review.get("recheck", [])]
+    recheck = [case for review in ran for case in review.get("recheck", [])]
     if recheck:
         note += ("\n앞선 검토에서 돌려보낸 장면(참고 자료). 원문과 계약에 비춰 현재 사본에서 다시 판정한다. "
                  "이전 답은 실행 근거가 아니다.\n" + json.dumps(recheck, ensure_ascii=False) + "\n")
@@ -1163,7 +1163,9 @@ def finish_review(args, answer):
     rounds = list(vstate.get("rounds", [])) if vstate.get("attempt") == pd["attempt"] else []  # 다른 시도의 회차와 섞지 않는다
     entry = {"ran": True, "target_state": result.get("target_state"), "target": pd["target"], "product": pd["start_print"], "inputs": pd.get("inputs"),
              "open_decisions": result["open_decisions"], "unconfirmed": result["unconfirmed"]}
-    if result["state"] == "returned" and verdict["recheck"]:
+    # 제품이 먼저 바뀌어도 같은 검토 입력에서 나온 반례는 다시 검사한다. 판정은 미확인으로 둔다.
+    if (result.get("target_state", result["state"]) == "returned" and verdict["recheck"]
+            and ReviewInputs.current(pd.get("inputs"))):
         entry["recheck"] = verdict["recheck"]
     return finalize(result, rounds, entry, rounds_max, state_path, pd["attempt"], pd.get("first_criteria", ""), check)
 

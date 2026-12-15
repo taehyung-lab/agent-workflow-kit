@@ -80,31 +80,56 @@ class WorkTest(unittest.TestCase):
   rc,result=self.runwork('review','--answer',str(answer))
   self.assertEqual((rc,result['completion']),(5,'unverified'))
 
- def test_direct_review_needs_recheck_and_new_request_starts_clean(self):
+ def prepare_direct(self,output=None):
   tool=str(TOOL.with_name('verify.py'))
-  def prepare():
-   r=subprocess.run(['python3',tool,'prepare','--request',str(self.req),'--output',str(self.req)],
-                    cwd=self.repo,capture_output=True,text=True,check=True)
-   return json.loads(r.stdout)
-  def finish(review,answer):
-   return subprocess.run(['python3',tool,'finish','--round',review['kept'],'--check','PASS'],
-                         cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
-  first=prepare()
-  self.assertEqual(finish(first,{'verdict':'RETURN','conditions':[
+  r=subprocess.run(['python3',tool,'prepare','--request',str(self.req),'--output',str(output or self.req)],
+                   cwd=self.repo,capture_output=True,text=True,check=True)
+  return json.loads(r.stdout)
+ def finish_direct(self,review,answer):
+  return subprocess.run(['python3',str(TOOL.with_name('verify.py')),'finish','--round',review['kept'],'--check','PASS'],
+                        cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
+
+ def test_direct_review_needs_recheck_and_new_request_starts_clean(self):
+  first=self.prepare_direct()
+  self.assertEqual(self.finish_direct(first,{'verdict':'RETURN','conditions':[
    {'id':'V1','result':'미충족','missed_check':True,'evidence':'reproduce-V1'},
    {'id':'V2','result':'미충족','missed_check':True,'evidence':'reproduce-V2'},
    {'id':'V8','result':'미확인','missed_check':True,'evidence':'UNKNOWN-ONLY'}]}).returncode,3)
-  second=prepare()
+  second=self.prepare_direct()
   prompt=Path(second['prompt_file']).read_text()
   self.assertIn('reproduce-V1',prompt)
   self.assertNotIn('UNKNOWN-ONLY',prompt)
-  missed=finish(second,{'verdict':'OK','conditions':[{'id':rid,'result':'충족','evidence':'pass'} for rid in ('TV1','V1')]})
+  missed=self.finish_direct(second,{'verdict':'OK','conditions':[{'id':rid,'result':'충족','evidence':'pass'} for rid in ('TV1','V1')]})
   self.assertEqual(missed.returncode,5,missed.stdout)
   self.assertIn('V2',json.loads(missed.stdout)['reason'])
   self.req.write_text('새로운 요청')
-  fresh=prepare()
+  fresh=self.prepare_direct()
   self.assertNotIn('reproduce-',Path(fresh['prompt_file']).read_text())
   self.assertEqual(fresh['round'],1)
+
+ def test_repair_before_finish_keeps_recheck_but_not_verdict(self):
+  first=self.prepare_direct()
+  (self.repo/'test_app.py').write_text('# repaired before finish')
+  stale=self.finish_direct(first,{'verdict':'RETURN','conditions':[
+      {'id':'V1','result':'미충족','missed_check':True,'evidence':'check-later-record'}]})
+  self.assertEqual(stale.returncode,5,stale.stdout)
+  self.assertEqual(json.loads(stale.stdout)['completion'],'unverified')
+  second=self.prepare_direct()
+  self.assertIn('check-later-record',Path(second['prompt_file']).read_text())
+  missing=self.finish_direct(second,{'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'current'}]})
+  self.assertEqual(missing.returncode,5,missing.stdout)
+  self.assertIn('V1',json.loads(missing.stdout)['reason'])
+
+ def test_changed_review_evidence_does_not_supply_recheck(self):
+  output=self.root/'evidence.txt'
+  output.write_text('original')
+  first=self.prepare_direct(output)
+  output.write_text('changed')
+  stale=self.finish_direct(first,{'verdict':'RETURN','conditions':[
+      {'id':'V1','result':'미충족','missed_check':True,'evidence':'obsolete-case'}]})
+  self.assertEqual(stale.returncode,5,stale.stdout)
+  second=self.prepare_direct(output)
+  self.assertNotIn('obsolete-case',Path(second['prompt_file']).read_text())
 
  def test_record_and_check(self):
   rc,r=self.record();self.assertEqual(rc,0);self.assertEqual((self.work/'sources/0001.txt').read_bytes(),self.req.read_bytes())
