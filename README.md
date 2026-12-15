@@ -2,7 +2,7 @@
 
 Codex와 Claude Code에서 요구를 확인하고, 설계를 비교하고, 승인한 변경을 구현하고 검증하는 작업 키트입니다. 한 번 전역으로 설치하면 여러 프로젝트에서 쓸 수 있습니다. 팀이 같은 기준을 공유해야 하는 저장소에는 특정 버전을 설치할 수 있습니다.
 
-[처음 설치하기](#처음-설치하기) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [v5에서 변경된 명령](#v5에서-넘어오면) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.0.0)
+[처음 설치하기](#처음-설치하기) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [v5에서 변경된 명령](#v5에서-넘어오면) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.0.1)
 
 ## 무엇을 요청할까요?
 
@@ -23,6 +23,15 @@ $wf 예매 목록을 엑셀로 내려받게 해줘. 현재 검색 조건을 유�
 | 작성한 변경의 결함 확인 | `$wf-review 이번 변경에서 다른 기획사의 예매 내역이 섞일 수 있는지 검토해줘.` | 재현 조건과 영향, 빠진 검사와 미확인 범위를 보고합니다. 직접 수정하지 않습니다. |
 
 Claude Code에서도 같은 이름을 `/wf-define`, `/wf-improve`, `/wf-design`, `/wf-review`로 호출합니다.
+
+### 공용 코드와 폴더 구조를 점검할 때
+
+```text
+$wf-improve 등록과 수정 화면에서 같은 업무 판단이 어디에 흩어져 있는지,
+다음 변경 때 어느 파일을 함께 고쳐야 하는지 살펴봐 줘.
+```
+
+예를 들어 두 화면이 금액 계산을 공유해도 계산 전에 적용할 할인과 계산 후 직접 입력값을 보존할 조건을 각자 판단할 수 있습니다. 같은 정책이면 한곳에 맡길 때 줄어드는 일을 비교합니다. 두 화면의 정책이 다르면 각각 유지할 이유를 설명합니다. 가장 중요한 후보는 설계 비교까지 이어집니다. 후보와 근거만 원하면 요청에 “후보만”이라고 적으세요.
 
 ## 대화에서 구현까지
 
@@ -53,11 +62,11 @@ v6에서는 8개 스킬을 7개로 정리했습니다. **개선 후보 탐색과
 
 ## 처음 설치하기
 
-Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.0.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
+Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.0.1 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.0.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v6.0.1 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 ```
 
 ### 개인이 여러 프로젝트에서 쓰기
@@ -98,7 +107,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 
 | 결과 예시 | 적용 기준 | 중앙 키트 갱신 후 |
 | --- | --- | --- |
-| `global v6.0.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
+| `global v6.0.1` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
 | `project v5.4.0` | 저장소의 `.agents/agent-workflow-kit.version`에 기록한 커밋 | 명시적으로 갱신할 때까지 v5.4.0을 유지합니다. |
 
 버전 뒤에는 실제 커밋이 표시됩니다. 태그가 없으면 커밋으로 구분합니다. 프로젝트 설치가 있으면 그 버전으로 작업합니다. 예를 들어 전역에만 있는 새 명령이 목록에 보여도 예전 프로젝트 단계와 섞지 않습니다. 버전 파일이나 설치 파일이 손상된 경우 원래 설치를 확인합니다.
@@ -110,7 +119,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
 git -C "$kit" fetch origin --tags
-git -C "$kit" switch --detach v6.0.0
+git -C "$kit" switch --detach v6.0.1
 bash "$kit/install.sh" --global  # 전역 사용 시에만
 ```
 
@@ -130,7 +139,7 @@ bash "$kit/install.sh" --status "$PWD"
 | 역할 | 담당하는 판단과 결과 |
 | --- | --- |
 | [wf-define](.agents/skills/wf-define/SKILL.md) | 사용자에게 필요한 결과와 지킬 동작을 확인하고 사용자만 결정할 차이를 묻습니다. |
-| [wf-improve](.agents/skills/wf-improve/SKILL.md) | 실제 변경과 재시도를 따라 개선할 곳을 찾고 설계 비교까지 연결합니다. 후보만 요청하면 근거와 영향에서 멈춥니다. |
+| [wf-improve](.agents/skills/wf-improve/SKILL.md) | 실제 사용자 흐름과 다음 변경을 따라가 공용 코드의 호출자가 여전히 알아야 하는 규칙을 찾습니다. 후보만 요청하면 설계 비교 전에 멈춥니다. |
 | [wf-design](.agents/skills/wf-design/SKILL.md) | 같은 사례로 대안을 비교하고 추천 이유와 변경 범위, 검증 방법을 제시합니다. |
 | [wf-build](.agents/skills/wf-build/SKILL.md) | 승인된 범위에서 구현하고 실제 사용 결과와 검사 증거를 남깁니다. |
 | [wf-verify](.agents/skills/wf-verify/SKILL.md) | 원래 요청과 실행 증거를 대조하고 필요한 독립 검토를 거쳐 완료 여부를 판단합니다. |
