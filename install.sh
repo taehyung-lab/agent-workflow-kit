@@ -48,7 +48,7 @@ show_version() {
 
 # 두 도구 모두 같은 체크아웃을 읽는다. 기존 개인 파일과 다른 링크는 교체하지 않는다.
 global_skills() (
-  local root file name source dest files
+  local root file name source dest files target
   [ -n "${HOME:-}" ] && [ "$HOME" != / ] || fail 'Expected a user home'
   cd -- "$HOME"
   files=$(kit ls-tree -r --name-only "$new" -- .agents/skills | grep -E '^\.agents/skills/[^/]+/SKILL\.md$')
@@ -72,11 +72,18 @@ global_skills() (
       ln -s "$kit_root/.agents/skills/${dest##*/}" "$dest"
     done
   fi
-  # v5에서 같은 중앙 폴더로 연결한 링크만 이전한다. 사라진 대상은 -ef로 비교할 수 없다.
-  for root in .agents/skills .claude/skills; do
-    for name in wf-ask restate improve review; do
+  # 개인 홈의 Claude 링크가 Codex 링크를 경유할 수 있어 바깥 링크부터 확인한다.
+  for name in wf-ask restate improve review; do
+    source="$kit_root/.agents/skills/$name"
+    for root in .claude/skills .agents/skills; do
       dest="$root/$name"
-      [ -L "$dest" ] && [ "$(readlink "$dest")" = "$kit_root/.agents/skills/$name" ] || continue
+      [ -L "$dest" ] || continue
+      target=$(readlink "$dest")
+      if [ "$root" = .claude/skills ] && [ "$target" = "../../.agents/skills/$name" ]; then
+        [ -L ".agents/skills/$name" ] || continue
+        target=$(readlink ".agents/skills/$name")
+      fi
+      [ "$target" = "$source" ] || continue
       [ "$mode" = global ] || fail "Obsolete global link: $HOME/$dest. Run install.sh --global"
       unlink "$dest"
     done

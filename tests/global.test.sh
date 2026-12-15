@@ -27,6 +27,8 @@ for name in wf-ask restate improve; do
   ln -s "$kit/.agents/skills/$name" "$HOME/.agents/skills/$name"
 done
 ln -s "$kit/.agents/skills/review" "$HOME/.claude/skills/review"
+ln -s ../../.agents/skills/wf-ask "$HOME/.claude/skills/wf-ask"
+ln -s ../../.agents/skills/restate "$HOME/.claude/skills/restate"
 mkdir "$HOME/.claude/skills/wf-design"
 reject --global
 test -L "$HOME/.agents/skills/restate"
@@ -39,6 +41,8 @@ test -d "$HOME/.agents/skills/review"
 test "$HOME/.claude/skills/improve" -ef "$tmp/app"
 for name in wf-ask restate improve; do test ! -L "$HOME/.agents/skills/$name"; done
 test ! -L "$HOME/.claude/skills/review"
+test ! -L "$HOME/.claude/skills/wf-ask"
+test ! -L "$HOME/.claude/skills/restate"
 ln -s "$kit/.agents/skills/restate" "$HOME/.agents/skills/restate"
 reject --status "$tmp/app"
 test -L "$HOME/.agents/skills/restate"
