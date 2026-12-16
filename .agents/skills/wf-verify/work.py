@@ -159,6 +159,37 @@ def validate(plan, count):
     return plan
 
 
+def linked_sources(plan):
+    return {n for r in plan['requirements'] for n in r['source']} | {
+        int(n) for n in plan.get('unchanged', {})
+    }
+
+
+def outstanding_sources(count, plan):
+    """최초 요청은 작업 자체의 출처다. 후속 발화는 현재 계획에서 모두 설명한다."""
+    return sorted(set(range(2, count + 1)) - linked_sources(plan))
+
+
+def validate_decisions(plan, turns):
+    for key, reason in plan.get('unchanged', {}).items():
+        if not re.fullmatch(r'[1-9][0-9]*', key) or int(key) > len(turns) or not isinstance(reason, str) or not reason.strip():
+            raise ValueError('조건을 바꾸지 않는 메시지는 원문 번호와 이유가 필요하다')
+    missing = outstanding_sources(len(turns), plan)
+    if missing and all(r['state'] == '확정' for r in plan['requirements']):
+        raise ValueError(f'계획에 반영하지 않은 원문 {missing}: 요구 출처 또는 unchanged 사유가 필요하다')
+    for req in plan['requirements']:
+        if req['state'] != '확정' or not any(k in req for k in ('basis', 'operation', 'answer_turn', 'excluded')):
+            continue
+        row = dict(req, result=req['expect'])
+        if req.get('excluded'):
+            row['state'] = '답으로 제외'
+        problem = verify._scene_problem(row, turns)
+        if problem:
+            raise ValueError(f"{req['id']}: {problem}")
+        if req['basis']['kind'] == '답' and req['answer_turn'] not in req['source']:
+            raise ValueError(f"{req['id']}: 답의 원문 번호가 출처에 없다")
+
+
 def render(work, events):
     plan = current(events)
     if not plan:
@@ -167,13 +198,17 @@ def render(work, events):
     lines = ['# 작업 지도 (기록에서 생성)', '', '## 맥락', '', '| 대상 | 경로 | 기준 커밋 |', '| --- | --- | --- |']
     lines += [f"| {t['name']} | {t['path']} | {t['base']} |" for t in plan['targets']]
     lines += ['', '## 기준', '', '요청 원문은 sources/의 번호별 파일. 전체 파일을 검토에 전달한다.', '', '| ID | 요구 | 출처·위치 | 의존 | 확인 방법 | 상태 |', '| --- | --- | --- | --- | --- | --- |']
+    missing = outstanding_sources(len(sources(events)), plan)
+    if missing:
+        lines[0] += f' · 계획 대조 대기 (원문 {missing})'
     for req in plan['requirements']:
         commands = ', '.join(c['id'] for c in plan['checks'] if req['id'] in c['requirements']) or '미확인'
         refs = ', '.join(f'sources/{n:04}.txt' for n in req['source'])
         by = req.get('decided_by')
         if by:
             refs += f" — {by['kind']}{' ' + by['file'] if by.get('file') else ''} “{by['quote']}”"
-        lines.append(f"| {req['id']} | {cell(req['expect'])} | {refs} | | {commands} | {req['state']} |")
+        scene = f"{req['operation']} → " if req.get('operation') else ''
+        lines.append(f"| {req['id']} | {cell(scene + req['expect'])} | {refs} | | {commands} | {req['state']} |")
     (work / 'resolution-context.md').write_text(resolution_context(plan))
     (work / 'work.md').write_text('\n'.join(lines) + '\n')
 
@@ -192,6 +227,9 @@ def record(work, args, events):
     if args.resolution_review and incoming:
         raise ValueError('새 원문을 먼저 기록한 뒤 현재 원문 전체로 독립 검토해야 한다')
     if args.plan:
+        turns = [(work / item['file']).read_text(encoding='utf-8') for item in previous]
+        turns.extend(raw.decode('utf-8') for raw in incoming)
+        validate_decisions(plan, turns)
         reviewed = reviewed_choices(work, plan, events, args.resolution_review)
         preserve_choices(events, plan, previous + [{'sha256': digest(raw), 'reply_to': args.reply_to} for raw in incoming], reviewed)
     elif args.resolution_review:
@@ -236,8 +274,20 @@ def status(plan, check):
                              required=plan.get('review_required', True), unresolved=any(r['state'] == '미확인' for r in plan['requirements']))
 
 
-def check(work, args, events):
+def checked_plan(work, events):
+    if any(p.exists() for p in verify.task_tables(work)):
+        raise ValueError('작업에 이전 요구 표가 남아 있다. 원문과 결정을 계획으로 옮긴 뒤 표를 보관한다')
     plan = current(events)
+    if not plan:
+        return None
+    missing = outstanding_sources(len(sources(events)), plan)
+    if missing:
+        raise ValueError(f'새 원문 {missing}을 현재 계획에 반영한 뒤 검사한다')
+    return plan
+
+
+def check(work, args, events):
+    plan = checked_plan(work, events)
     if not plan:
         raise ValueError('요구와 검사 계획이 없다')
     if any(r['state'] != '확정' for r in plan['requirements']):
@@ -298,7 +348,7 @@ def call_verify(argv, answer=None, record_path=None):
 
 
 def review(work, args, events):
-    plan = current(events)
+    plan = checked_plan(work, events)
     if not plan:
         raise ValueError('요구 계획이 없다')
     evidence = checked(events, plan)

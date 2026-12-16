@@ -4,15 +4,15 @@ Agent Workflow Kit은 Codex와 Claude Code에서 쓰는 개발 스킬 모음입�
 
 개인이 여러 프로젝트에서 쓸 때는 [전역 설치](#처음-설치하기)를 한 번만 하면 됩니다. 팀원이 같은 버전을 써야 한다면 [프로젝트에 설치](#팀-프로젝트에-특정-버전-설치하기)하세요.
 
-[첫 요청](#무엇을-요청할까요) · [상황별 예시](#역할과-작업-흐름) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [문서 안내](#더-알아보기) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.2.0)
+[첫 요청](#무엇을-요청할까요) · [상황별 예시](#역할과-작업-흐름) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [문서 안내](#더-알아보기) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.3.0)
 
 ## 처음 설치하기
 
-Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.2.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
+Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.3.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.2.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v6.3.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 ```
 
 ### 개인이 여러 프로젝트에서 쓰기
@@ -47,6 +47,12 @@ $wf 예매 목록을 엑셀로 내려받게 해줘. 현재 검색 조건을 유�
 > 추천한 설계와 범위로 구현하고 검증해 주세요.
 
 결과를 볼 때는 파일에 230건이 들어 있는지, 첫 페이지의 마지막 행과 다음 페이지의 첫 행이 순서대로 이어지는지 확인하세요. 권한 밖의 정보가 빠졌다는 근거도 살펴보세요. 에이전트가 테스트용 데이터로만 검사했다면 실제 계정으로 파일을 받아 봤을 때의 결과는 아직 확인할 수 없습니다.
+
+### 중간에 질문하거나 조건을 바꿀 때
+
+같은 대화에서는 매번 스킬을 부를 필요가 없습니다. 처음에 “검색된 230건을 모두 내려받고 싶어요”라고 했다가 “권한이 없는 열은 어떻게 되나요?”라고 물어도 230건이라는 범위는 유지합니다. 이후 “이번에는 체크한 12건만 받을게요”라고 정정하면 12건을 기준으로 설계와 검사를 다시 확인합니다. 요청 범위를 고르는 답과 구현 동의는 따로 받습니다.
+
+여러 결정을 이어갈 때는 에이전트가 [작업별 기록](.agents/skills/wf-define/map.md)에 원문을 발화별로 보관합니다. 새 답을 기록하고도 이전 계획만 남아 있으면 검사를 완료할 수 없습니다. 이전 버전에서 진행하던 작업은 [기록 이전 안내](.agents/skills/wf-verify/work.md)를 확인하세요.
 
 ## 역할과 작업 흐름
 
@@ -128,7 +134,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 
 | 결과 예시 | 적용 기준 | 중앙 키트 갱신 후 |
 | --- | --- | --- |
-| `global v6.2.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
+| `global v6.3.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
 | `project v5.4.0` | 저장소의 `.agents/agent-workflow-kit.version`에 기록한 커밋 | 명시적으로 갱신할 때까지 v5.4.0을 유지합니다. |
 
 버전 뒤에는 실제 커밋이 표시됩니다. 태그가 없으면 커밋으로 구분합니다. 프로젝트 설치가 있으면 그 버전으로 작업합니다. 예를 들어 전역에만 있는 새 명령이 목록에 보여도 예전 프로젝트 단계와 섞지 않습니다. 버전 파일이나 설치 파일이 손상된 경우 원래 설치를 확인합니다.
@@ -140,7 +146,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
 git -C "$kit" fetch origin --tags
-git -C "$kit" switch --detach v6.2.0
+git -C "$kit" switch --detach v6.3.0
 bash "$kit/install.sh" --global  # 전역 사용 시에만
 ```
 

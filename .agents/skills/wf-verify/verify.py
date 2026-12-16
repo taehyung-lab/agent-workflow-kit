@@ -341,6 +341,8 @@ class ReviewInputs:
                 or snapshot.get("contract") != hashlib.sha256(VERIFIER_PROMPT.encode()).hexdigest()):
             return False
         try:
+            if any(Path(path).exists() for path in snapshot.get("absent", [])):
+                return False
             for item in snapshot["files"]:
                 if item["definition"] == 'bytes':
                     raw = Path(item["path"]).read_bytes()
@@ -814,23 +816,52 @@ def _scene_problem(row, turns):
     return None
 
 
-def ask_table_conditions(root, inputs, used, requests):
+def task_tables(folder):
+    return [folder / rel for rel in ('ask/table.json', 'work/ask/table.json')]
+
+
+def review_folder(root, request_paths):
+    """직접 검토에서 작업은 원문을 둔 work/<작업명> 폴더로 구분한다."""
+    if not request_paths:
+        return None
+    folder = Path(request_paths[0]).resolve().parent
+    if folder.name == 'sources':
+        folder = folder.parent
+    if folder.parent == Path(root, 'work'):
+        return folder
+    return None
+
+
+def review_table(root, folder, inputs):
+    """검토 중 새 표가 생기거나 다른 표로 바뀌어도 이전 판정을 쓰지 않는다."""
+    paths = task_tables(folder) if folder else []
+    found = [p for p in paths if p.is_file()]
+    if len(found) > 1:
+        raise ValueError('한 작업에 요구 표가 두 개 있다. 현재 기록을 확인한다')
+    if not found:
+        paths.append(Path(root, 'work/ask/table.json'))
+    inputs.snapshot['absent'] = [str(p) for p in paths if not p.exists()]
+    return found[0] if found else None
+
+
+def ask_table_conditions(root, inputs, used, requests, local=None):
     """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
-    표의 request(첫 사용자 말)와 통째로 같은 사용자 말이 이번 원문에 있을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
+    표의 request(첫 사용자 말)와 이번 첫 원문이 통째로 같을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
     확정 줄은 필수 조건이 되어 구현자가 고른 증거가 아니라 확정한 결과로 구현·검사를 대조하게 한다.
     정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 사용자 답으로 정한 줄이 원문과 맞지 않으면 따로 낸다(검토 전에 돌려보낸다).
     답이 그 질문 뒤에 그 결과를 고른 말인지(의미)는 검토자가 원문으로 대조한다."""
-    path = Path(root, "work/ask/table.json")
-    if not path.is_file():
+    path = local or Path(root, "work/ask/table.json")
+    if not local and not path.is_file():
         return [], [], [], [], None
     table = json.loads(inputs.read(str(path), "ask-table"))
     # 사용자 턴은 --request 원문이다. 대표 기록 사본은 --request 가 없을 때만 첫 턴으로 쓴다.
     turns = [r for r in requests if not MAP_COPY.match(str(r))] or [MAP_COPY.sub("", str(r)) for r in requests]
     first = _request_text(table.get("request"))
-    start = next((i for i, r in enumerate(turns) if first and _request_text(r) == first), None)
-    if start is None:
+    matches = first and turns and _request_text(turns[0]) == first
+    if local and not matches:
+        raise ValueError('작업의 요구 표와 첫 원문이 다르다. 후속 답도 턴별 --request로 전달한다')
+    if not matches:
         return [], [], [], [], "work/ask/table.json 의 request 가 이번 사용자 말과 같지 않아 쓰지 않았다(다른 요청의 표)"
-    turns = turns[start:]
     lines, flips, pending, unknown = [], [], [], []
     # 뿌리(사용자가 왜 이 말을 했는지 한 줄)는 확정 줄보다 앞선 필수 조건이다. 옛 표처럼 없거나 빈 값이면 조건을 만들지 않는다.
     tree_root = table.get("root")
@@ -961,12 +992,30 @@ def prepare_review(args, record_path=None):
                 inputs.read(path, 'review-rules')
         if not (target_root / KIT_VERSION_FILE).is_file() and not (target_root / '.agents/skills/wf-verify/SKILL.md').is_file():
             inputs.read(Path(__file__).resolve().with_name('SKILL.md'), 'review-rules')
-    # 검토 시도: 같은 요청 원문·기준 커밋·지도면 회차를 이어 센다. 다른 요청(새 원문)이나 다른 기준 커밋은 새 시도다.
-    attempt = hashlib.sha256(json.dumps([requests, base_key, definition_rel], ensure_ascii=False).encode()).hexdigest()[:16]
-    state_file = (Path(root, definition_rel).parent / "verify" if definition_rel else Path(root, "work", "review")) / "state.json"
-    vstate = json.loads(state_file.read_text()) if state_file.is_file() else {}
+    # 대표 기록은 자체 요구만 쓴다. 직접 검토는 해당 작업의 이전 표를 우선한다.
+    local_table = None
+    scope = definition_rel
+    if record_requirements is None:
+        folder = review_folder(root, opt(args, "--request", True))
+        local_table = review_table(root, folder, inputs)
+        if folder and not definition_rel:
+            scope = str(folder)
+    else:
+        inputs.snapshot['absent'] = [str(p) for p in task_tables(work)]
+        if any(p.exists() for p in task_tables(work)):
+            raise ValueError('작업에 이전 요구 표가 남아 있다. 원문과 결정을 계획으로 옮긴 뒤 표를 보관한다')
+    # 요청과 기준 커밋이 같아도 작업 폴더가 다르면 별도 회차다.
+    attempt = hashlib.sha256(json.dumps([requests, base_key, scope], ensure_ascii=False).encode()).hexdigest()[:16]
+    directory = Path(root, definition_rel).parent / "verify" if definition_rel else Path(root, "work", "review")
+    legacy = directory / "state.json"
+    state_file = legacy if definition_rel else directory / attempt / "state.json"
+    previous = state_file if state_file.exists() else legacy
+    vstate = json.loads(previous.read_text()) if previous.is_file() else {}
     if vstate.get("attempt") != attempt:
-        vstate = {}  # 새 시도: 회차를 1부터 센다(앞선 증거 폴더는 그대로 남는다)
+        vstate = {}
+    elif previous != state_file:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_bytes(previous.read_bytes())
     rounds = list(vstate.get("rounds", []))
     rounds_max = int(vstate.get("max_rounds") or asked_max)  # 한도는 이 시도의 첫 회차에 정하고 바꾸지 않는다
     ran = [r for r in rounds if r.get("ran")]
@@ -1064,7 +1113,10 @@ def prepare_review(args, record_path=None):
         number = next(n for n in range(1, 1000) if f'TV{n}' not in used)
         rid = f'TV{number}'; used.add(rid)
         internal.append(f"{rid} 대상 {name}: 이 대상의 적용 기준으로 내부 검토를 수행하고, 별도 필수 검토가 있으면 현재 결과까지 확인했다. 근거에 적용 기준·대상 버전·실행 결과를 적는다. 누락·실패·미확인이면 충족이 아니다.")
-    table_lines, flips, table_pending, table_unknown, table_note = ask_table_conditions(root, inputs, used, requests)
+    table_lines, flips, table_pending, table_unknown, table_note = [], [], [], [], None
+    if record_requirements is None:
+        table_lines, flips, table_pending, table_unknown, table_note = ask_table_conditions(
+            root, inputs, used, requests, local_table)
     if table_note:
         result["ask_table"] = table_note
     pending, unknown = pending + table_pending, unknown + table_unknown

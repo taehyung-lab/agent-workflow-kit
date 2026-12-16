@@ -393,6 +393,9 @@ sys.exit(work.main())
   self.data['requirements'][0]['state']='확정';self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--plan',str(self.plan));self.assertNotEqual(rc,0,r)
   self.data['requirements'][0]['source']=[3];self.plan.write_text(json.dumps(self.data))
+  # 재결정도 앞선 답을 이력에서 추측하지 않고 현재 출처에 함께 남긴다.
+  self.assertNotEqual(self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan))[0],0)
+  self.data['requirements'][0]['source']=[2,3];self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan));self.assertEqual(rc,0,r)
  def test_reused_review_for_other_plan_cannot_resolve_question(self):
   self.data['requirements'][0]['state']='미정';self.record()
@@ -421,4 +424,149 @@ sys.exit(work.main())
   rc,r=self.runwork('record','--plan',str(self.plan),'--resolution-review',kept)
   self.assertEqual(rc,0,r)
   rc,r=self.runwork('check');self.assertEqual(r['check'],'PASS',r)
+
+ def test_rollback_cannot_erase_answer(self):
+  self.data['review_required']=False
+  self.record()
+  original=self.plan.read_text()
+  self.req.write_text('after로 변경')
+  self.data['requirements'][0].update(source=[1,2],expect='after',state='미확인')
+  self.assertEqual(self.record()[0],0)
+  self.plan.write_text(original)
+  self.assertNotEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.assertNotEqual(self.runwork('check')[1]['completion'],'verified')
+
+ def test_unrelated_table_matches_only_reply(self):
+  task=self.repo/'work/B'
+  task.mkdir(parents=True)
+  req,answer=task/'request.txt',task/'answer.txt'
+  req.write_text('새 작업 B')
+  answer.write_text('진행')
+  old=self.repo/'work/ask/table.json'
+  old.parent.mkdir()
+  old.write_text(json.dumps({'request':'진행','rows':[{'id':'OLD','state':'정할 것'}]}))
+  result=json.loads(subprocess.check_output(['python3',str(TOOL.with_name('verify.py')),'prepare',
+      '--request',str(req),'--request',str(answer),'--output',str(req)],cwd=self.repo))
+  self.assertEqual(json.loads((Path(result['kept'])/'pending.json').read_text())['open_decisions'],[])
+
+ def test_exclusion_by_answer(self):
+  self.req.write_text('재고 조회')
+  self.runwork('record','--request',str(self.req))
+  self.req.write_text('기존 재고는 제외해 주세요.')
+  self.data['requirements'][0].update(source=[1,2],operation='조회',expect='기존 재고 제외',
+      basis={'kind':'답','quote':self.req.read_text()},answer_turn=2,excluded=True)
+  self.assertEqual(self.record()[0],0)
+
+ def test_correction_needs_reconciled_plan(self):
+  self.data['review_required']=False
+  self.data['requirements'][0]['expect']='before'
+  self.data['checks'][0]['argv']=['python3','-c','assert open("app.txt").read()=="before"']
+  self.record()
+  self.assertEqual(self.runwork('check')[1]['completion'],'verified')
+  self.req.write_text('after로 변경')
+  self.runwork('record','--request',str(self.req))
+  self.assertEqual(self.runwork('check')[1]['completion'],'unverified')
+  self.assertNotEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.data['requirements'][0].update(source=[2],expect='after')
+  self.data['checks'][0]['argv'][-1]='assert open("app.txt").read()=="after"'
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.assertEqual(self.runwork('check')[1]['check'],'FAIL')
+  (self.repo/'app.txt').write_text('after')
+  self.assertEqual(self.runwork('check')[1]['completion'],'verified')
+
+ def test_question_without_policy_change(self):
+  self.record()
+  self.req.write_text('현재 동작을 알려주세요')
+  self.runwork('record','--request',str(self.req))
+  self.data['unchanged']={'2':'현재 상태를 확인한 질문으로 기존 조건 유지'}
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.assertEqual(self.runwork('check')[1]['check'],'PASS')
+
+ def test_decision_in_plan_matches_original_turn(self):
+  self.req.write_text('긴 원문'*4000)
+  self.runwork('record','--request',str(self.req))
+  self.data['requirements'][0].update(source=[1,2],operation='조회',expect='두 개 유지',
+      basis={'kind':'답','quote':'두 개 유지'},answer_turn=2)
+  self.req.write_text('세 개 유지')
+  self.assertNotEqual(self.record()[0],0)
+  self.data['requirements'][0].update(expect='세 개 유지',basis={'kind':'답','quote':'세 개 유지'})
+  self.assertEqual(self.record()[0],0)
+  # 대표 기록에는 같은 문장으로 시작한 이전 작업의 루트 표가 섞이지 않는다.
+  path=self.repo/'work/ask/table.json'
+  path.parent.mkdir(parents=True)
+  path.write_text(json.dumps({'request':'긴 원문'*4000,'rows':[{'id':'old','state':'정할 것'}]}))
+  self.runwork('check')
+  rc,result=self.runwork('review')
+  self.assertEqual(rc,0,result)
+  kept=Path(result['kept'])
+  self.assertEqual(json.loads((kept/'requests.json').read_text()),['긴 원문'*4000,'세 개 유지'])
+  self.assertEqual(json.loads((kept/'pending.json').read_text())['open_decisions'],[])
+
+ def test_interleaved_review_keeps_return(self):
+  for name in ['A','B','A']:
+   self.req.write_text(name)
+   result=self.prepare_direct()
+   rejected=self.finish_direct(result,{'verdict':'RETURN','return_reason':'다시 확인'})
+  self.assertEqual(result['round'],2)
+  self.assertEqual(rejected.returncode,4)
+
+ def test_local_table_and_changed_evidence(self):
+  task=self.repo/'work'/'job'
+  path=task/'work/ask/table.json'
+  path.parent.mkdir(parents=True)
+  self.req=task/'request.txt'
+  self.req.write_text('current')
+  old=self.repo/'work/ask/table.json'
+  old.parent.mkdir()
+  old.write_text(json.dumps({'request':'other','rows':[]}))
+  path.write_text(json.dumps({'request':'current','rows':[{'id':'choice','state':'정할 것'}]}))
+  first=self.prepare_direct()
+  ok={'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'mock'}]}
+  result=self.finish_direct(first,ok)
+  self.assertEqual(json.loads(result.stdout)['completion'],'waiting-user')
+  path.write_text(json.dumps({'request':'current','rows':[{'id':'choice','state':'안 본 것'}]}))
+  second=self.prepare_direct()
+  path.write_text('{}')
+  self.assertEqual(json.loads(self.finish_direct(second,ok).stdout)['state'],'unverified')
+
+ def test_partial_or_joined_request_never_drops_task_table(self):
+  task=self.repo/'work'/'job'
+  path=task/'ask/table.json'
+  path.parent.mkdir(parents=True)
+  self.req=task/'request.txt'
+  self.req.write_text('first\nsecond')
+  path.write_text(json.dumps({'request':'first','rows':[{'id':'choice','state':'정할 것'}]}))
+  with self.assertRaises(subprocess.CalledProcessError):self.prepare_direct()
+
+ def test_same_words_different_jobs_do_not_share_attempts(self):
+  for job in ['A','B','A']:
+   self.req=self.repo/'work'/job/'request.txt'
+   self.req.parent.mkdir(parents=True,exist_ok=True)
+   self.req.write_text('결정한 방향으로')
+   r=self.prepare_direct()
+   if job=='B':self.assertEqual(r['round'],1)
+   self.finish_direct(r,{'verdict':'RETURN','return_reason':'수정'})
+  self.assertEqual(r['round'],2)
+
+ def test_table_appearing_during_review_invalidates_result(self):
+  job=self.repo/'work'/'job'
+  job.mkdir(parents=True)
+  self.req=job/'request.txt'
+  self.req.write_text('current')
+  r=self.prepare_direct()
+  (job/'ask').mkdir()
+  (job/'ask/table.json').write_text(json.dumps({'request':'current','rows':[{'state':'정할 것'}]}))
+  ok={'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'mock'}]}
+  self.assertEqual(json.loads(self.finish_direct(r,ok).stdout)['completion'],'unverified')
+
+ def test_unresolved_table_cannot_be_bypassed_by_switching_to_plan(self):
+  path=self.work/'ask/table.json'
+  path.parent.mkdir(parents=True)
+  path.write_text(json.dumps({'request':self.req.read_text(),'rows':[{'id':'f','state':'정할 것'}]}))
+  self.data['review_required']=False
+  self.record()
+  self.assertEqual(self.runwork('check')[1]['completion'],'unverified')
+
 if __name__=='__main__':unittest.main()
