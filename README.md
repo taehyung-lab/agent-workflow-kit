@@ -2,7 +2,7 @@
 
 Codex와 Claude Code에서 요구를 확인하고, 설계를 비교하고, 승인한 변경을 구현하고 검증하는 작업 키트입니다. 한 번 전역으로 설치하면 여러 프로젝트에서 쓸 수 있습니다. 팀이 같은 기준을 공유해야 하는 저장소에는 특정 버전을 설치할 수 있습니다.
 
-[처음 설치하기](#처음-설치하기) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [v5에서 변경된 명령](#v5에서-넘어오면) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.1.0)
+[처음 설치하기](#처음-설치하기) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [v5에서 변경된 명령](#v5에서-넘어오면) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.2.0)
 
 ## 무엇을 요청할까요?
 
@@ -43,6 +43,16 @@ $wf-improve 등록과 수정 화면에서 같은 업무 판단이 어디에 흩�
 | `$wf-define 여러 분석을 합쳐 원래 질문에 빠진 답을 확인하고 다음 배포에서 먼저 해결할 요구를 정리해줘.` | 원문과 분석을 함께 대조하고 필요한 부분만 더 조사해 우선순위와 성공 조건을 제시합니다. |
 | `$wf 위 진단에서 가장 중요한 문제를 어떻게 고칠지 비교하고 구현 계획까지 정리해줘.` | 같은 사례로 대안을 비교하고 파일별 책임, 검사와 변경 순서, 설계를 다시 볼 조건까지 정리합니다. 구현은 시작하지 않습니다. |
 
+### 같은 기능에 여러 방법이 있을 때
+
+```text
+$wf-design 대량 엑셀 다운로드를 우리 프로젝트에 맞게 설계해 줘.
+```
+
+브라우저에서 생성하거나 서버에서 바로 내려주거나 백그라운드에서 준비하는 방법을 생각할 수 있습니다. 같은 권한과 데이터로 사용자가 파일을 받기까지의 대기, 실패 후 복구, 운영 부담을 비교합니다. 작은 파일을 가끔 받는 팀과 대용량 파일을 반복해서 만드는 팀은 선택이 달라질 수 있습니다.
+
+실제로 차이가 있는 대안을 살펴 한 가지를 추천하고, 제외한 이유와 선택이 바뀌는 조건을 설명합니다. 이득이 작으면 현행 유지도 가능합니다. 속도가 판단을 가르면 같은 구간에서 잰 값과 아직 예상인 부분을 구분합니다. 구현을 요청할 때는 제시한 방법과 범위에 동의한 뒤 진행합니다.
+
 ## 대화에서 구현까지
 
 다음은 위 엑셀 요청에서 내려받을 행의 범위가 아직 정해지지 않은 경우의 예시입니다.
@@ -72,11 +82,11 @@ v6에서는 8개 스킬을 7개로 정리했습니다. **개선 후보 탐색과
 
 ## 처음 설치하기
 
-Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.1.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
+Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.2.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.1.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v6.2.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 ```
 
 ### 개인이 여러 프로젝트에서 쓰기
@@ -117,7 +127,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 
 | 결과 예시 | 적용 기준 | 중앙 키트 갱신 후 |
 | --- | --- | --- |
-| `global v6.1.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
+| `global v6.2.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
 | `project v5.4.0` | 저장소의 `.agents/agent-workflow-kit.version`에 기록한 커밋 | 명시적으로 갱신할 때까지 v5.4.0을 유지합니다. |
 
 버전 뒤에는 실제 커밋이 표시됩니다. 태그가 없으면 커밋으로 구분합니다. 프로젝트 설치가 있으면 그 버전으로 작업합니다. 예를 들어 전역에만 있는 새 명령이 목록에 보여도 예전 프로젝트 단계와 섞지 않습니다. 버전 파일이나 설치 파일이 손상된 경우 원래 설치를 확인합니다.
@@ -129,7 +139,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
 git -C "$kit" fetch origin --tags
-git -C "$kit" switch --detach v6.1.0
+git -C "$kit" switch --detach v6.2.0
 bash "$kit/install.sh" --global  # 전역 사용 시에만
 ```
 
