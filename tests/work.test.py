@@ -393,6 +393,9 @@ sys.exit(work.main())
   self.data['requirements'][0]['state']='확정';self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--plan',str(self.plan));self.assertNotEqual(rc,0,r)
   self.data['requirements'][0]['source']=[3];self.plan.write_text(json.dumps(self.data))
+  # 재결정도 앞선 답을 이력에서 추측하지 않고 현재 출처에 함께 남긴다.
+  self.assertNotEqual(self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan))[0],0)
+  self.data['requirements'][0]['source']=[2,3];self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan));self.assertEqual(rc,0,r)
  def test_reused_review_for_other_plan_cannot_resolve_question(self):
   self.data['requirements'][0]['state']='미정';self.record()
@@ -421,6 +424,38 @@ sys.exit(work.main())
   rc,r=self.runwork('record','--plan',str(self.plan),'--resolution-review',kept)
   self.assertEqual(rc,0,r)
   rc,r=self.runwork('check');self.assertEqual(r['check'],'PASS',r)
+
+ def test_rollback_cannot_erase_answer(self):
+  self.data['review_required']=False
+  self.record()
+  original=self.plan.read_text()
+  self.req.write_text('after로 변경')
+  self.data['requirements'][0].update(source=[1,2],expect='after',state='미확인')
+  self.assertEqual(self.record()[0],0)
+  self.plan.write_text(original)
+  self.assertNotEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.assertNotEqual(self.runwork('check')[1]['completion'],'verified')
+
+ def test_unrelated_table_matches_only_reply(self):
+  task=self.repo/'work/B'
+  task.mkdir(parents=True)
+  req,answer=task/'request.txt',task/'answer.txt'
+  req.write_text('새 작업 B')
+  answer.write_text('진행')
+  old=self.repo/'work/ask/table.json'
+  old.parent.mkdir()
+  old.write_text(json.dumps({'request':'진행','rows':[{'id':'OLD','state':'정할 것'}]}))
+  result=json.loads(subprocess.check_output(['python3',str(TOOL.with_name('verify.py')),'prepare',
+      '--request',str(req),'--request',str(answer),'--output',str(req)],cwd=self.repo))
+  self.assertEqual(json.loads((Path(result['kept'])/'pending.json').read_text())['open_decisions'],[])
+
+ def test_exclusion_by_answer(self):
+  self.req.write_text('재고 조회')
+  self.runwork('record','--request',str(self.req))
+  self.req.write_text('기존 재고는 제외해 주세요.')
+  self.data['requirements'][0].update(source=[1,2],operation='조회',expect='기존 재고 제외',
+      basis={'kind':'답','quote':self.req.read_text()},answer_turn=2,excluded=True)
+  self.assertEqual(self.record()[0],0)
 
  def test_correction_needs_reconciled_plan(self):
   self.data['review_required']=False

@@ -846,7 +846,7 @@ def review_table(root, folder, inputs):
 
 def ask_table_conditions(root, inputs, used, requests, local=None):
     """요구 확인이 넘긴 흐름 표(work/ask/table.json)를 검토 입력으로 바꾼다.
-    표의 request(첫 사용자 말)와 통째로 같은 사용자 말이 이번 원문에 있을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
+    표의 request(첫 사용자 말)와 이번 첫 원문이 통째로 같을 때만 쓴다(앞의 `/wf `·`$wf ` 같은 스킬 부르기는 빼고 비교한다)(끝난 작업의 표가 다음 요청에 섞이지 않게).
     확정 줄은 필수 조건이 되어 구현자가 고른 증거가 아니라 확정한 결과로 구현·검사를 대조하게 한다.
     정할 것·안 본 것 줄은 완료 판정의 대기·미확인이 된다. 사용자 답으로 정한 줄이 원문과 맞지 않으면 따로 낸다(검토 전에 돌려보낸다).
     답이 그 질문 뒤에 그 결과를 고른 말인지(의미)는 검토자가 원문으로 대조한다."""
@@ -857,12 +857,11 @@ def ask_table_conditions(root, inputs, used, requests, local=None):
     # 사용자 턴은 --request 원문이다. 대표 기록 사본은 --request 가 없을 때만 첫 턴으로 쓴다.
     turns = [r for r in requests if not MAP_COPY.match(str(r))] or [MAP_COPY.sub("", str(r)) for r in requests]
     first = _request_text(table.get("request"))
-    start = next((i for i, r in enumerate(turns) if first and _request_text(r) == first), None)
-    if local and start != 0:
+    matches = first and turns and _request_text(turns[0]) == first
+    if local and not matches:
         raise ValueError('작업의 요구 표와 첫 원문이 다르다. 후속 답도 턴별 --request로 전달한다')
-    if start is None:
+    if not matches:
         return [], [], [], [], "work/ask/table.json 의 request 가 이번 사용자 말과 같지 않아 쓰지 않았다(다른 요청의 표)"
-    turns = turns[start:]
     lines, flips, pending, unknown = [], [], [], []
     # 뿌리(사용자가 왜 이 말을 했는지 한 줄)는 확정 줄보다 앞선 필수 조건이다. 옛 표처럼 없거나 빈 값이면 조건을 만들지 않는다.
     tree_root = table.get("root")
