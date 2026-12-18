@@ -531,6 +531,75 @@ sys.exit(work.main())
   path.write_text('{}')
   self.assertEqual(json.loads(self.finish_direct(second,ok).stdout)['state'],'unverified')
 
+ def test_recorded_review_includes_every_turn_and_rejects_partial_direct_input(self):
+  self.work=self.repo/'work'/'print'
+  turns=['공용화와 업무 경계 검토','재진입 시 상태 조회','앞서 정한 방향으로 진행']
+  for text in turns[:2]:
+   self.req.write_text(text)
+   self.assertEqual(self.runwork('record','--request',str(self.req))[0],0)
+  self.req.write_text(turns[2])
+  self.data['requirements'][0].update(source=[1,2,3])
+  self.assertEqual(self.record()[0],0)
+  self.runwork('check')
+  rc,result=self.runwork('review')
+  self.assertEqual(rc,0,result)
+  prompt=Path(result['prompt_file']).read_text()
+  self.assertEqual(prompt.count('## 사용자 원문 '),3)
+  for n,text in enumerate(turns,1):
+   self.assertIn(f'## 사용자 원문 {n}\n{text}',prompt)
+  self.req=self.work/'sources'/'0003.txt'
+  with self.assertRaises(subprocess.CalledProcessError) as error:self.prepare_direct()
+  self.assertIn('work.py review',error.exception.stderr)
+  tool=str(TOOL.with_name('verify.py'))
+  for order in ((2,3),(3,2,1)):
+   args=[arg for n in order for arg in ('--request',str(self.work/'sources'/f'{n:04}.txt'))]
+   res=subprocess.run(['python3',tool,'prepare',*args,'--output',str(self.plan),
+       '--conditions',str(self.work/'resolution-context.md')],cwd=self.repo,text=True,capture_output=True)
+   self.assertNotEqual(res.returncode,0)
+   self.assertIn('기록 순서',res.stderr)
+  self.req=self.repo/'work'/'unrelated'/'request.txt'
+  self.req.parent.mkdir()
+  self.req.write_text(turns[2])
+  other=self.prepare_direct()
+  self.assertNotIn(turns[0],Path(other['prompt_file']).read_text())
+
+ def test_nested_record_blocks_partial_direct_review_and_map_only(self):
+  self.work=self.repo/'work'/'job'/'record'
+  for text in ('original','followup'):
+   self.req.write_text(text)
+   self.assertEqual(self.runwork('record','--request',str(self.req))[0],0)
+  self.data['requirements'][0].update(source=[1,2])
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.req=self.work/'sources'/'0002.txt'
+  for flag,path in [('--request',self.req),('--map',self.work/'work.md')]:
+   with self.subTest(flag=flag):
+    res=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare',flag,str(path),
+        '--output',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+    self.assertNotEqual(res.returncode,0)
+    self.assertIn('work.py review',res.stderr)
+
+ def test_mixed_tasks_cannot_be_combined_by_argument_order(self):
+  paths=[self.repo/'work'/key/'request.txt' for key in ('first','second')]
+  for path in paths:
+   path.parent.mkdir(parents=True)
+   path.write_text('진행')
+  for a,b in (paths,paths[::-1]):
+   res=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(a),
+      '--request',str(b),'--output',str(a)],cwd=self.repo,capture_output=True,text=True)
+   self.assertNotEqual(res.returncode,0)
+   self.assertIn('서로 다른 작업',res.stderr)
+
+ def test_direct_review_invalidated_when_task_becomes_recorded(self):
+  self.work=self.repo/'work'/'job'
+  self.work.mkdir(parents=True)
+  self.req=self.work/'request.txt'
+  self.req.write_text('확인')
+  direct=self.prepare_direct()
+  self.assertEqual(self.record()[0],0)
+  ok={'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'mock'}]}
+  self.assertEqual(json.loads(self.finish_direct(direct,ok).stdout)['completion'],'unverified')
+
  def test_partial_or_joined_request_never_drops_task_table(self):
   task=self.repo/'work'/'job'
   path=task/'ask/table.json'
