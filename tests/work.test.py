@@ -563,6 +563,22 @@ sys.exit(work.main())
   other=self.prepare_direct()
   self.assertNotIn(turns[0],Path(other['prompt_file']).read_text())
 
+ def test_nested_record_blocks_partial_direct_review_and_map_only(self):
+  self.work=self.repo/'work'/'job'/'record'
+  for text in ('original','followup'):
+   self.req.write_text(text)
+   self.assertEqual(self.runwork('record','--request',str(self.req))[0],0)
+  self.data['requirements'][0].update(source=[1,2])
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  self.req=self.work/'sources'/'0002.txt'
+  for flag,path in [('--request',self.req),('--map',self.work/'work.md')]:
+   with self.subTest(flag=flag):
+    res=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare',flag,str(path),
+        '--output',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+    self.assertNotEqual(res.returncode,0)
+    self.assertIn('work.py review',res.stderr)
+
  def test_mixed_tasks_cannot_be_combined_by_argument_order(self):
   paths=[self.repo/'work'/key/'request.txt' for key in ('first','second')]
   for path in paths:

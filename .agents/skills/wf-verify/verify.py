@@ -823,30 +823,36 @@ def task_tables(folder):
 def review_folder(root, paths, inputs, conditions):
     """직접 검토의 원문과 지도가 가리키는 작업을 확인한다."""
     folders = set()
-    journals = set()
     tasks = Path(root, 'work')
+    absent = set()
     for path in paths:
         folder = Path(path).resolve().parent
-        if tasks in folder.parents:
-            folder = tasks / folder.relative_to(tasks).parts[0]
-            folders.add(folder)
-        elif folder.name == 'sources':
+        if folder.name == 'sources':
             folder = folder.parent
-        journals.add(folder / 'journal.jsonl')
+        # 가장 가까운 대표 기록이 원문을 소유한다. 기록이 없는 기존 작업은 work/<작업명>을 쓴다.
+        if tasks in folder.parents:
+            while folder.parent != tasks and not (folder / 'journal.jsonl').exists():
+                absent.add(folder / 'journal.jsonl')
+                folder = folder.parent
+            folders.add(folder)
+        journal = folder / 'journal.jsonl'
+        if journal.exists():
+            folders.add(folder)
+        else:
+            absent.add(journal)
     if len(folders) > 1:
         raise ValueError('서로 다른 작업의 원문을 한 검토에 섞을 수 없다')
-    for journal in sorted(journals):
-        if not journal.exists():
-            inputs.snapshot.setdefault('absent', []).append(str(journal))
-            continue
-        work = journal.parent
+    inputs.snapshot['absent'] = sorted(map(str, absent))
+    work = next(iter(folders), None)
+    if work and (work / 'journal.jsonl').exists():
+        journal = work / 'journal.jsonl'
         # 잘못 미정으로 분류한 요구는 계획 확정 전이라 check → review를 거칠 수 없다.
         if not conditions or Path(conditions).resolve() != work / 'resolution-context.md':
             raise ValueError(f'대표 기록이 있는 작업은 work.py review "{work}" 사용')
         events = json.loads(inputs.read(journal, 'journal', definition='records'))
         if [Path(path).resolve() for path in paths] != recorded_paths(work, events):
             raise ValueError('미정 정정은 작업의 모든 원문을 기록 순서대로 전달해야 한다')
-    return next(iter(folders), None)
+    return work
 
 
 def recorded_paths(work, events):
