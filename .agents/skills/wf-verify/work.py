@@ -373,10 +373,7 @@ def review(work, args, events):
     bundle.write_bytes(encoded(frozen))
     record_path = work / 'review-input.json'
     record_path.write_bytes(encoded(plan))
-    command = ['prepare', '--output', str(bundle)]
-    for source in sources(events):
-        command += ['--request', str(work / source['file'])]
-    result, code = call_verify(command, record_path=record_path)
+    result, code = call_verify(['prepare', '--output', str(bundle)], record_path=record_path)
     if code == 0:
         append(work, {'kind': 'review', 'context': context_key(events), 'kept': result['kept'], 'check': digest(encoded(evidence))})
     return result, code

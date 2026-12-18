@@ -299,7 +299,7 @@ def review_targets(values, root):
 
 class ReviewInputs:
     """검토자에게 넘긴 근거 입력(지도의 기준·맥락, 원문·산출물 파일)의 읽기와 현재성 확인을 함께 소유한다."""
-    VERSION = 4
+    VERSION = 5  # 이전 직접 검토는 작업 기록 생성 여부를 추적하지 않았다.
 
     def __init__(self, root, map_rel=None):
         self.cache = {}
@@ -820,16 +820,37 @@ def task_tables(folder):
     return [folder / rel for rel in ('ask/table.json', 'work/ask/table.json')]
 
 
-def review_folder(root, request_paths):
-    """직접 검토에서 작업은 원문을 둔 work/<작업명> 폴더로 구분한다."""
-    if not request_paths:
-        return None
-    folder = Path(request_paths[0]).resolve().parent
-    if folder.name == 'sources':
-        folder = folder.parent
-    if folder.parent == Path(root, 'work'):
-        return folder
-    return None
+def review_folder(root, paths, inputs, conditions):
+    """직접 검토의 원문과 지도가 가리키는 작업을 확인한다."""
+    folders = set()
+    journals = set()
+    tasks = Path(root, 'work')
+    for path in paths:
+        folder = Path(path).resolve().parent
+        if tasks in folder.parents:
+            folder = tasks / folder.relative_to(tasks).parts[0]
+            folders.add(folder)
+        elif folder.name == 'sources':
+            folder = folder.parent
+        journals.add(folder / 'journal.jsonl')
+    if len(folders) > 1:
+        raise ValueError('서로 다른 작업의 원문을 한 검토에 섞을 수 없다')
+    for journal in sorted(journals):
+        if not journal.exists():
+            inputs.snapshot.setdefault('absent', []).append(str(journal))
+            continue
+        work = journal.parent
+        # 잘못 미정으로 분류한 요구는 계획 확정 전이라 check → review를 거칠 수 없다.
+        if not conditions or Path(conditions).resolve() != work / 'resolution-context.md':
+            raise ValueError(f'대표 기록이 있는 작업은 work.py review "{work}" 사용')
+        events = json.loads(inputs.read(journal, 'journal', definition='records'))
+        if [Path(path).resolve() for path in paths] != recorded_paths(work, events):
+            raise ValueError('미정 정정은 작업의 모든 원문을 기록 순서대로 전달해야 한다')
+    return next(iter(folders), None)
+
+
+def recorded_paths(work, events):
+    return [work / source['file'] for event in events for source in event.get('sources', [])]
 
 
 def review_table(root, folder, inputs):
@@ -840,7 +861,7 @@ def review_table(root, folder, inputs):
         raise ValueError('한 작업에 요구 표가 두 개 있다. 현재 기록을 확인한다')
     if not found:
         paths.append(Path(root, 'work/ask/table.json'))
-    inputs.snapshot['absent'] = [str(p) for p in paths if not p.exists()]
+    inputs.snapshot.setdefault('absent', []).extend(str(p) for p in paths if not p.exists())
     return found[0] if found else None
 
 
@@ -928,9 +949,15 @@ def prepare_review(args, record_path=None):
     if targets is not None and opt(args, "--base"):
         return ReviewResult(None, 2, ("[verify] 작업 지도에 대상 표가 있으면 기준 커밋은 표의 행이 정한다. --base 를 함께 주지 않는다.\n" + USAGE,))
     problems += [f"대상 표: {p}" for p in target_problems]
-    if map_rel and any(Path(f).resolve() == Path(root, map_rel).resolve() for f in opt(args, "--request", True)):
+    request_paths = opt(args, "--request", True)
+    if record_path is None:
+        paths = request_paths + ([Path(root, map_rel)] if map_rel else [])
+        folder = review_folder(root, paths, inputs, opt(args, '--conditions'))
+    elif request_paths:
+        raise ValueError('대표 기록의 원문을 따로 지정할 수 없다')
+    if map_rel and any(Path(f).resolve() == Path(root, map_rel).resolve() for f in request_paths):
         raise ValueError("작업 지도는 해석과 설계이며 요청 원문 파일을 대신할 수 없다")
-    requests = [inputs.read(f, "request") for f in opt(args, "--request", True)]
+    requests = [inputs.read(f, "request") for f in request_paths]
     criteria = ""
     if map_rel:
         body = criteria_text(inputs.map) if inputs.map is not None else None
@@ -942,8 +969,6 @@ def prepare_review(args, record_path=None):
         quoted = quoted_request(body or "")
         if quoted:
             requests = [f"(작업 지도 `## 기준` 에 옮겨 둔 요청 원문)\n{quoted}"] + requests
-    if not requests or any(not r.strip() for r in requests):
-        problems.append("요청 원문을 확보하지 못했다(입력 부족): 지도 `## 기준` 에 `요청 원문` 항목이 없고 --request 도 없다(또는 비었다). 요약으로 대신하지 않는다")
     output = inputs.read(opt(args, "--output"), "output") if opt(args, "--output") else None
     if output is not None and not output.strip():
         problems.append("산출물(--output) 파일이 비었다")
@@ -957,7 +982,9 @@ def prepare_review(args, record_path=None):
         plan = json.loads(inputs.read(record_path, 'requirements'))
         work = Path(record_path).parent
         journal = inputs.read(work / 'journal.jsonl', 'journal', definition='evidence')
-        for event in json.loads(journal):
+        events = json.loads(journal)
+        requests = [inputs.read(path, 'request') for path in recorded_paths(work, events)]
+        for event in events:
             for item in event.get('results', []):
                 inputs.watch_bytes(item['output'], 'check-log')
             for item in event.get('evidence', []):
@@ -973,6 +1000,8 @@ def prepare_review(args, record_path=None):
         criteria = json.dumps(record_requirements, ensure_ascii=False, indent=2)
         envelope = json.dumps(plan['targets'], ensure_ascii=False, indent=2)
         definition_rel = os.path.relpath(record_path, root)
+    if not requests or any(not r.strip() for r in requests):
+        problems.append("요청 원문을 확보하지 못했다(입력 부족): 지도 `## 기준` 에 `요청 원문` 항목이 없고 --request 도 없다(또는 비었다). 요약으로 대신하지 않는다")
     multi = targets is not None
     if multi:
         base_rev = "대상 표의 행마다"
@@ -996,7 +1025,6 @@ def prepare_review(args, record_path=None):
     local_table = None
     scope = definition_rel
     if record_requirements is None:
-        folder = review_folder(root, opt(args, "--request", True))
         local_table = review_table(root, folder, inputs)
         if folder and not definition_rel:
             scope = str(folder)
