@@ -8,6 +8,7 @@ ok() { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
 ng() { failed=$((failed+1)); printf 'FAIL %s\n' "$1"; }
 kitdir=$(cd -- "$here/.." && pwd -P)
 REF=$(git -C "$kitdir" rev-parse HEAD)
+python3 -I "$kitdir/tests/document-links.test.py" && ok "문서 경로와 제목 연결" || ng "문서 경로와 제목 연결"
 python3 -I "$kitdir/tests/selftest-snapshot.test.py" && ok "전체 시험 고정본 격리" || ng "전체 시험 고정본 격리"
 python3 -I "$here/room-changes/test.py" && ok "회의실 연속 변경과 잘못된 사본" || ng "회의실 연속 변경"
 python3 -I "$here/improvement/test.py" && ok "예매 개선 분석의 동작 대조" || ng "예매 개선 분석의 동작 대조"
