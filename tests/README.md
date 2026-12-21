@@ -1,4 +1,6 @@
-# 설치 검사
+# 설치와 문서 검사
+
+`python3 -I tests/document-links.test.py`는 Git이 추적하는 Markdown 문서에서 상대 경로와 문서 제목으로 가는 링크를 확인한다. `bash evals/selftest.sh`에도 포함된다. 외부 URL과 코드 예시, 문서 내용이 실제 동작과 일치하는지는 별도로 대조한다.
 
 개인용 `--global`은 중앙 체크아웃의 SKILL.md가 있는 역할 폴더만 연결한다. `~/.agents/skills`와 `~/.claude/skills` 양쪽의 충돌을 먼저 확인한다. 같은 곳을 가리키는 링크는 유지한다. 사용자 지침을 자동 편집하지 않는다.
 
