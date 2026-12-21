@@ -23,30 +23,27 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 1. 작업 경로: 스킬을 언제 여는지는 그 스킬의 description 한 곳이 정한다(표와 description 이 따로 바뀌어 어긋났다).
-#    AGENTS.md 키트 영역은 아래 두 계약 문장으로만 스킬을 가리킨다. 그 밖에 역할 이름이 나오는 자리는 ALLOWED 뿐이다.
-#    괄호·목록·표·백틱 없는 이름·스킬 파일 링크로 스킬을 다시 설명하면 계약 문장이 달라지거나 언급 수가 늘어 실패한다.
-#    이름도 링크도 없이 돌려 말하는 설명은 기계로 가리지 못한다.
-#    키트 영역의 문장을 바꾸면 이 기대값도 함께 고친다(문장 자체가 계약이다).
+# 1. 작업 경로: 스킬을 언제 열고 어디서 멈추는지는 각 SKILL.md 의 description 한 곳이 정한다.
+#    AGENTS.md 키트 영역은 아래 두 문장으로만 스킬을 가리키고, 그 밖에서 역할 이름이 나오는 곳은 ELSEWHERE 의 자리뿐이다.
+#    역할 이름은 모양(백틱·조사·경로·링크)과 관계없이 모두 센다. 이름 없이 돌려 말하는 설명은 이 검사로 가리지 못한다.
+#    키트 영역의 이 문장이나 자리를 바꾸면 여기 기대값도 함께 바꾼다.
 ENTRY_SENTENCE = ("사용자가 직접 여는 스킬은 " + "·".join(f"`{n}`" for n in ENTRY)
                   + "이고, 각 스킬을 언제 열고 어디서 멈추는지는 그 스킬의 description이 정한다.")
 INTERNAL_SENTENCE = "·".join(f"`{n}`" for n in INTERNAL) + "는 `wf`가 이어서 여는 내부 역할이다."
-ALLOWED = {"wf": 2, "wf-verify": 1}  # 「작업 경로」의 [wf](.agents/skills/wf/SKILL.md) 링크(글자와 경로), 기본 4 의 `wf-verify` 독립 검토
+ELSEWHERE = {"wf": 2, "wf-define": 1, "wf-verify": 1}  # [wf](.agents/skills/wf/SKILL.md) 의 글자와 경로, 대표 기록 `wf-define/map.md`, 기본 4 의 `wf-verify`
 route = region[region.index("## 작업 경로"):region.index("## 실행 경계")]
-rest = region
+outside = region
 for sentence in (ENTRY_SENTENCE, INTERNAL_SENTENCE):
     if route.count(sentence) != 1:
-        bad.append(f"작업 경로에 계약 문장이 정확히 한 번 있어야 한다: {sentence}")
-    rest = rest.replace(sentence, "", 1)
-mentions = {}
-# 이름(백틱 유무·조사 무관)과 스킬 파일로 거는 경로(.agents/skills/<역할>/)를 모두 역할 언급으로 센다.
-names = re.findall(r"(?<![A-Za-z0-9_/.-])(wf(?:-[a-z]+)?)(?![A-Za-z0-9_/-])", rest)
-names += re.findall(r"\.agents/skills/(wf(?:-[a-z]+)?)/", rest)
-for name in names:
-    if name in ENTRY or name in INTERNAL:
-        mentions[name] = mentions.get(name, 0) + 1
-if mentions != ALLOWED:
-    bad.append(f"AGENTS.md 키트 영역이 계약 문장 밖에서 역할을 가리킨다: {mentions} (허용 {ALLOWED}). 스킬별 결과는 각 description 에만 둔다")
+        bad.append(f"작업 경로에 이 문장이 그대로 한 번 있어야 한다: {sentence}")
+    outside = outside.replace(sentence, "")
+roles = set(ENTRY + INTERNAL)
+found = {}
+for name in re.findall(r"(?<![A-Za-z0-9])wf(?:-[a-z]+)?", outside):
+    if name in roles:
+        found[name] = found.get(name, 0) + 1
+if found != ELSEWHERE:
+    bad.append(f"AGENTS.md 키트 영역이 두 문장 밖에서 역할을 가리키는 횟수가 다르다: {found} (기대 {ELSEWHERE}). 스킬별 결과는 각 description 에만 둔다")
 for name in ENTRY + INTERNAL:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
