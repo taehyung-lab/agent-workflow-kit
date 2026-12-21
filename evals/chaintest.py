@@ -26,16 +26,23 @@ for f in sorted(SKILLS.rglob("*.md")):
 # 1. 작업 경로: 스킬을 언제 여는지는 그 스킬의 description 한 곳이 정한다.
 #    AGENTS.md 는 진입 스킬과 내부 역할을 이름으로만 가리키고 스킬별 결과를 다시 적지 않는다(두 곳이 따로 바뀌어 어긋났다).
 route = region[region.index("## 작업 경로"):region.index("## 실행 경계")]
-named = set(re.findall(r"`(wf(?:-[a-z]+)?)`", route))
-for name in ENTRY + INTERNAL:
-    if name not in named:
-        bad.append(f"작업 경로가 {name} 을 가리키지 않는다")
-internal_sentence = next((s for s in re.split(r"\.\s", route) if "내부 역할" in s), "")
-if sorted(re.findall(r"`(wf-[a-z]+)`", internal_sentence)) != sorted(INTERNAL):
-    bad.append(f"작업 경로의 내부 역할 문장이 {INTERNAL} 만 가리키지 않는다: {internal_sentence.strip()[:80]!r}")
-copies = re.findall(r"^\| `(wf(?:-[a-z]+)?)` \|", region, re.M)
+sentences = re.split(r"\.\s", route)
+def names_in(marker, pattern):
+    """marker 가 든 문장 하나에서 `wf…` 이름을 모은다. 문장이 없거나 둘 이상이면 None."""
+    found = [s for s in sentences if marker in s]
+    return sorted(re.findall(pattern, found[0])) if len(found) == 1 else None
+entry_sentence = next((s for s in sentences if "직접 여는" in s), "")
+if names_in("직접 여는", r"`(wf(?:-[a-z]+)?)`") != sorted(ENTRY):
+    bad.append(f"작업 경로의 진입 스킬 문장이 {ENTRY} 만 가리키지 않는다: {entry_sentence.strip()[:80]!r}")
+if "description" not in entry_sentence:
+    bad.append("작업 경로의 진입 스킬 문장이 스킬을 언제 여는지는 각 스킬의 description 이 정한다고 말하지 않는다")
+if names_in("내부 역할", r"`(wf-[a-z]+)`") != sorted(INTERNAL):
+    bad.append(f"작업 경로의 내부 역할 문장이 {INTERNAL} 만 가리키지 않는다")
+copies = [line.strip()[:60] for line in route.splitlines()
+          if re.match(r"\s*([|*-]|\d+\.)", line) and re.search(r"`wf(?:-[a-z]+)?`", line)]
+copies += re.findall(r"^\| `(wf(?:-[a-z]+)?)` \|", region, re.M)
 if copies:
-    bad.append(f"AGENTS.md 가 스킬별 결과를 표로 다시 적는다({copies}). 각 스킬의 description 에만 둔다")
+    bad.append(f"AGENTS.md 가 스킬별 결과를 다시 적는다({copies}). 각 스킬의 description 에만 둔다")
 for name in ENTRY + INTERNAL:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():

@@ -412,7 +412,7 @@ case $rc in
   *) ng "판정기 사례"; cat "$scen_log" ;;
 esac
 rm -f "$task_log"
-# 요청에서 완료까지의 연결(모델 호출 없음): 단계 표·단계 사이 넘겨주기·글 속 가리킴이 끊기지 않았다.
+# 요청에서 완료까지의 연결(모델 호출 없음): 작업 경로의 진입·내부 역할 이름·단계 사이 넘겨주기·글 속 가리킴이 끊기지 않았다.
 chain_log=$(mktemp)
 if python3 -I "$here/chaintest.py" > "$chain_log" 2>&1; then
   ok "연결 검사 $(tail -1 "$chain_log")"
