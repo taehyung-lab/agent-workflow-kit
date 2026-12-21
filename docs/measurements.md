@@ -9,7 +9,7 @@
 | explain-only, clear-change | 통과 3/3 → 3/3 | 통과 3/3 → 3/3 |
 | ambiguous-question, performance-intent | 검토 필요 3 → 3, 여는 스킬 같음 | 검토 필요 3 → 3, 여는 스킬 같음 |
 | performance-problem | 실패 2·검토 필요 1 → 검토 필요 3. 원문을 읽으면 양쪽 모두 겪은 장면을 묻는다 | 검토 필요 3 → 3 |
-| performance-design | 양쪽 모두 끝에 사용자 답을 요구(기존 공통 실패) | 검토 필요 3 → 3 |
+| performance-design | 실패 1·검토 필요 2 → 실패 3. 원문을 읽으면 6.7.0도 3회 중 2회가 끝에 사용자 답을 요구한다(공통 실패, 후보가 1회 더 많음) | 검토 필요 3 → 3 |
 | review-only, 표만 지운 후보(3e5dc06) | 통과 3/3 → 3/3 | 통과 5/6 → 0/6 |
 | review-only, `wf-review` 수정을 더한 후보(f55319f) | 통과 3/3 → 3/3 | 통과 2/3 → 3/3 |
 | review-only, 6.8.0 대 6.8.0 위로 옮긴 최종 후보(fa71325) | 통과 3/3 → 3/3 | 통과 2/3 → 3/3 |

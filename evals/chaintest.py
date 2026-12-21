@@ -23,28 +23,26 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 1. 작업 경로: 스킬을 언제 여는지는 그 스킬의 description 한 곳이 정한다.
-#    AGENTS.md 는 진입 스킬과 내부 역할을 이름으로만 가리키고 스킬별 결과를 다시 적지 않는다(두 곳이 따로 바뀌어 어긋났다).
+# 1. 작업 경로: 스킬을 언제 여는지는 그 스킬의 description 한 곳이 정한다(표와 description 이 따로 바뀌어 어긋났다).
+#    AGENTS.md 키트 영역은 아래 두 계약 문장으로만 스킬을 가리킨다. 그 밖에 역할 이름이 나오는 자리는 ALLOWED 뿐이다.
+#    괄호·목록·표·백틱 없는 이름 등 어떤 모양으로 스킬을 다시 설명해도 계약 문장이 달라지거나 이름 수가 늘어 실패한다.
+#    키트 영역의 문장을 바꾸면 이 기대값도 함께 고친다(문장 자체가 계약이다).
+ENTRY_SENTENCE = ("사용자가 직접 여는 스킬은 " + "·".join(f"`{n}`" for n in ENTRY)
+                  + "이고, 각 스킬을 언제 열고 어디서 멈추는지는 그 스킬의 description이 정한다.")
+INTERNAL_SENTENCE = "·".join(f"`{n}`" for n in INTERNAL) + "는 `wf`가 이어서 여는 내부 역할이다."
+ALLOWED = {"wf": 1, "wf-verify": 1}  # 「작업 경로」의 [wf](…) 링크, 기본 4 의 `wf-verify` 독립 검토
 route = region[region.index("## 작업 경로"):region.index("## 실행 경계")]
-sentences = re.split(r"\.\s", route)
-def names_in(marker, pattern):
-    """marker 가 든 문장 하나에서 `wf…` 이름을 모은다. 문장이 없거나 둘 이상이면 None."""
-    found = [s for s in sentences if marker in s]
-    return sorted(re.findall(pattern, found[0])) if len(found) == 1 else None
-entry_sentence = next((s for s in sentences if "직접 여는" in s), "")
-if names_in("직접 여는", r"`(wf(?:-[a-z]+)?)`") != sorted(ENTRY):
-    bad.append(f"작업 경로의 진입 스킬 문장이 {ENTRY} 만 가리키지 않는다: {entry_sentence.strip()[:80]!r}")
-if "description" not in entry_sentence:
-    bad.append("작업 경로의 진입 스킬 문장이 스킬을 언제 여는지는 각 스킬의 description 이 정한다고 말하지 않는다")
-if names_in("내부 역할", r"`(wf-[a-z]+)`") != sorted(INTERNAL):
-    bad.append(f"작업 경로의 내부 역할 문장이 {INTERNAL} 만 가리키지 않는다")
-# 스킬 이름은 진입 문장과 내부 역할 문장에서만 가리킨다. 그 밖의 문장·목록·표가 스킬을 주어로 설명하면 description 과 따로 바뀐다.
-roles = set(ENTRY + INTERNAL)
-copies = [s.strip()[:60] for s in sentences
-          if "직접 여는" not in s and "내부 역할" not in s and roles & set(re.findall(r"`(wf(?:-[a-z]+)?)`", s))]
-copies += re.findall(r"^\| `(wf(?:-[a-z]+)?)` \|", region, re.M)
-if copies:
-    bad.append(f"AGENTS.md 가 스킬별 결과를 다시 적는다({copies}). 각 스킬의 description 에만 둔다")
+rest = region
+for sentence in (ENTRY_SENTENCE, INTERNAL_SENTENCE):
+    if route.count(sentence) != 1:
+        bad.append(f"작업 경로에 계약 문장이 정확히 한 번 있어야 한다: {sentence}")
+    rest = rest.replace(sentence, "", 1)
+mentions = {}
+for name in re.findall(r"(?<![A-Za-z0-9_/.-])(wf(?:-[a-z]+)?)(?![A-Za-z0-9_/-])", rest):
+    if name in ENTRY or name in INTERNAL:
+        mentions[name] = mentions.get(name, 0) + 1
+if mentions != ALLOWED:
+    bad.append(f"AGENTS.md 키트 영역이 계약 문장 밖에서 역할을 가리킨다: {mentions} (허용 {ALLOWED}). 스킬별 결과는 각 description 에만 둔다")
 for name in ENTRY + INTERNAL:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
