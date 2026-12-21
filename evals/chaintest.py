@@ -38,8 +38,10 @@ if "description" not in entry_sentence:
     bad.append("작업 경로의 진입 스킬 문장이 스킬을 언제 여는지는 각 스킬의 description 이 정한다고 말하지 않는다")
 if names_in("내부 역할", r"`(wf-[a-z]+)`") != sorted(INTERNAL):
     bad.append(f"작업 경로의 내부 역할 문장이 {INTERNAL} 만 가리키지 않는다")
-copies = [line.strip()[:60] for line in route.splitlines()
-          if re.match(r"\s*([|*-]|\d+\.)", line) and re.search(r"`wf(?:-[a-z]+)?`", line)]
+# 스킬 이름은 진입 문장과 내부 역할 문장에서만 가리킨다. 그 밖의 문장·목록·표가 스킬을 주어로 설명하면 description 과 따로 바뀐다.
+roles = set(ENTRY + INTERNAL)
+copies = [s.strip()[:60] for s in sentences
+          if "직접 여는" not in s and "내부 역할" not in s and roles & set(re.findall(r"`(wf(?:-[a-z]+)?)`", s))]
 copies += re.findall(r"^\| `(wf(?:-[a-z]+)?)` \|", region, re.M)
 if copies:
     bad.append(f"AGENTS.md 가 스킬별 결과를 다시 적는다({copies}). 각 스킬의 description 에만 둔다")
