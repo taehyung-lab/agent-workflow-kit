@@ -3,7 +3,7 @@
   python3 -I evals/chaintest.py
 
 설치되는 글(AGENTS.md 키트 영역, .agents/skills 의 글)이 서로를 가리키는 자리를 따라가 본다. 문장이 좋은지는 보지 않는다.
-1. 작업 경로의 진입점과 내부 역할을 구별하고 각 파일의 이름·설명과 끝 조건을 확인한다.
+1. 작업 경로가 진입 스킬과 내부 역할을 이름으로 가리키고, 스킬별 결과는 각 SKILL.md 의 description 에만 두며, 각 파일의 이름·설명과 끝 조건을 확인한다.
 3. 가리킴: 글 속의 링크·`wf-…` 이름·"기본 N"·「절 이름」이 실제 파일·단계·번호·제목에 닿는다.
 """
 import re, sys
@@ -23,18 +23,31 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 1. 단계 표
-rows = []
-public, _, internal = region.partition("| 내부 역할 |")
-for section, expected in [(public, ENTRY), (internal, INTERNAL)]:
-    found = re.findall(r"^\| `([a-z-]+)` \| ([^|]+) \|$", section, re.M)
-    if [name for name, _ in found] != expected:
-        bad.append(f"작업 경로 표 불일치: {expected} 예상, {found} 확인")
-    rows.extend(found)
-for name, end in rows:
+# 1. 작업 경로: 스킬을 언제 열고 어디서 멈추는지는 각 SKILL.md 의 description 한 곳이 정한다.
+#    AGENTS.md 키트 영역은 아래 두 문장으로만 스킬을 가리키고, 그 밖에서 역할 이름이 나오는 곳은 ELSEWHERE 의 자리뿐이다.
+#    역할 이름은 모양(백틱·조사·경로·링크)과 관계없이 모두 센다. 이름 없이 돌려 말하는 설명은 이 검사로 가리지 못한다.
+#    키트 영역의 이 문장이나 자리를 바꾸면 여기 기대값도 함께 바꾼다.
+ENTRY_SENTENCE = ("사용자가 직접 여는 스킬은 " + "·".join(f"`{n}`" for n in ENTRY)
+                  + "이고, 각 스킬을 언제 열고 어디서 멈추는지는 그 스킬의 description이 정한다.")
+INTERNAL_SENTENCE = "·".join(f"`{n}`" for n in INTERNAL) + "는 `wf`가 이어서 여는 내부 역할이다."
+ELSEWHERE = {"wf": 2, "wf-define": 1, "wf-verify": 1}  # [wf](.agents/skills/wf/SKILL.md) 의 글자와 경로, 대표 기록 `wf-define/map.md`, 기본 4 의 `wf-verify`
+route = region[region.index("## 작업 경로"):region.index("## 실행 경계")]
+outside = region
+for sentence in (ENTRY_SENTENCE, INTERNAL_SENTENCE):
+    if route.count(sentence) != 1:
+        bad.append(f"작업 경로에 이 문장이 그대로 한 번 있어야 한다: {sentence}")
+    outside = outside.replace(sentence, "")
+roles = set(ENTRY + INTERNAL)
+found = {}
+for name in re.findall(r"(?<![A-Za-z0-9])wf(?:-[a-z]+)?", outside):
+    if name in roles:
+        found[name] = found.get(name, 0) + 1
+if found != ELSEWHERE:
+    bad.append(f"AGENTS.md 키트 영역이 두 문장 밖에서 역할을 가리키는 횟수가 다르다: {found} (기대 {ELSEWHERE}). 스킬별 결과는 각 description 에만 둔다")
+for name in ENTRY + INTERNAL:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
-        bad.append(f"단계 표의 {name} 에 단계 파일이 없다"); continue
+        bad.append(f"{name} 에 단계 파일이 없다"); continue
     t = f.read_text(encoding="utf-8")
     # 키트는 이름과 설명을 머리말에 한 줄씩 둔다. 본문의 예시는 인식하지 않는다.
     header = re.match(r"---\n(.*?)\n---(?:\n|$)", t, re.S)
@@ -50,8 +63,6 @@ for name, end in rows:
         bad.append(f"{name}/SKILL.md 머리말에 비어 있지 않은 description 한 줄이 필요하다")
     if "## 끝 조건" not in t:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
-    if not end.strip():
-        bad.append(f"단계 표의 {name} 에 끝 조건이 없다")
 
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
 # flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
@@ -79,5 +90,5 @@ for name, text in referring.items():
 
 for b in bad:
     print("FAIL " + b)
-print(f"단계 {len(rows)}개·가리킴 검사, {len(bad)} failed")
+print(f"단계 {len(ENTRY + INTERNAL)}개·가리킴 검사, {len(bad)} failed")
 sys.exit(1 if bad else 0)

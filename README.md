@@ -6,15 +6,15 @@ Agent Workflow Kit은 Codex와 Claude Code에서 쓰는 개발 스킬 모음입�
 
 개인이 여러 프로젝트에서 쓸 때는 [전역 설치](#처음-설치하기)를 한 번만 하면 됩니다. 팀원이 같은 버전을 써야 한다면 [프로젝트에 설치](#팀-프로젝트에-특정-버전-설치하기)하세요.
 
-[첫 요청](#무엇을-요청할까요) · [상황별 예시](#역할과-작업-흐름) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [문서 안내](#더-알아보기) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.8.0)
+[첫 요청](#무엇을-요청할까요) · [상황별 예시](#역할과-작업-흐름) · [적용 버전 확인](#어느-버전을-쓰고-있나요) · [문서 안내](#더-알아보기) · [정식 릴리스](https://github.com/taehyung-lab/agent-workflow-kit/releases/tag/v6.9.0)
 
 ## 처음 설치하기
 
-Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.8.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
+Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.9.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.8.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v6.9.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 ```
 
 ### 개인이 여러 프로젝트에서 쓰기
@@ -165,7 +165,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 
 | 결과 예시 | 적용 기준 | 중앙 키트 갱신 후 |
 | --- | --- | --- |
-| `global v6.8.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
+| `global v6.9.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
 | `project v5.4.0` | 저장소의 `.agents/agent-workflow-kit.version`에 기록한 커밋 | 명시적으로 갱신할 때까지 v5.4.0을 유지합니다. |
 
 버전 뒤에는 실제 커밋이 표시됩니다. 태그가 없으면 커밋으로 구분합니다. 프로젝트 설치가 있으면 그 버전으로 작업합니다. 예를 들어 전역에만 있는 새 명령이 목록에 보여도 예전 프로젝트 단계와 섞지 않습니다. 버전 파일이나 설치 파일이 손상된 경우 원래 설치를 확인합니다.
@@ -177,7 +177,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
 git -C "$kit" fetch origin --tags
-git -C "$kit" switch --detach v6.8.0
+git -C "$kit" switch --detach v6.9.0
 bash "$kit/install.sh" --global  # 전역 사용 시에만
 ```
 
@@ -222,7 +222,7 @@ v6에서는 8개 스킬을 7개로 정리했습니다. **개선 후보 탐색과
 | 에이전트가 언제 멈추고 동의를 구하나요? | [AGENTS.md](AGENTS.md)에서 작업 범위와 승인 기준을 정합니다. [CLAUDE.md](CLAUDE.md)는 Claude Code가 같은 기준을 읽도록 연결합니다. |
 | 설치하면 팀 저장소에서 무엇이 바뀌나요? | [설치 안내](tests/README.md)에서 키트가 관리하는 파일과 프로젝트가 유지하는 설정을 확인하세요. [변경 기록](CHANGELOG.md)은 버전별 차이와 업데이트 방법을 설명합니다. |
 | 여러 저장소에 걸친 결정을 어디에 남기나요? | [대표 기록 작성법](.agents/skills/wf-define/map.md)은 요청과 결정을 한곳에 모으는 기준을, [작업 도구 사용법](.agents/skills/wf-verify/work.md)은 그 기록을 다루는 명령을 설명합니다. |
-| 키트의 설계 근거와 평가 결과는 어디에 있나요? | [개발 문서 목록](docs/README.md)에서 [설계 방향](docs/direction.md), [6.8.0에서 확인한 범위](docs/measurements.md#680에서-확인한-범위), [행동 평가 방법](evals/goalflow/README.md)을 찾아볼 수 있습니다. |
+| 키트의 설계 근거와 평가 결과는 어디에 있나요? | [개발 문서 목록](docs/README.md)에서 [설계 방향](docs/direction.md), [6.9.0에서 확인한 범위](docs/measurements.md#690에서-확인한-범위), [행동 평가 방법](evals/goalflow/README.md)을 찾아볼 수 있습니다. |
 
 [wf-context](.agents/skills/wf-context/context.py)는 작업 위치와 커밋, 설치 상태를 읽는 보조 도구입니다. 여러 저장소가 관련되면 요청과 결정은 [대표 기록](.agents/skills/wf-define/map.md)에 모으고 각 프로젝트의 규칙과 검사를 따릅니다. 작업 기록은 대상 프로젝트나 처음 작업을 시작한 저장소에 둡니다.
 
