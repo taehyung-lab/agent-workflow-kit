@@ -286,8 +286,8 @@ install_update() {
   grep -qxE '[0-9a-f]{40}' <<<"$old" || fail "Invalid version in $version_file: $old"
   kit cat-file -e "$old^{commit}" 2>/dev/null || fail "Installed version $old not found in kit; fetch it first"
   [ ! -L AGENTS.md ] || fail 'AGENTS.md is a symlink; update the file it points to by hand'
-  [ -f AGENTS.md ] && markers_ok AGENTS.md || fail 'AGENTS.md has no single kit region; see README to mark it once'
-  grep -qxF "$begin" <(kit show "$old:AGENTS.md") || fail "Installed version $old predates kit region; see README to mark it once"
+  [ -f AGENTS.md ] && markers_ok AGENTS.md || fail 'AGENTS.md has no single kit region; see docs/install.md in the kit to mark it once'
+  grep -qxF "$begin" <(kit show "$old:AGENTS.md") || fail "Installed version $old predates kit region; see docs/install.md in the kit to mark it once"
   cmp -s <(region < AGENTS.md) <(kit show "$old:AGENTS.md" | region) || changed="$changed AGENTS.md(kit-region)"
   old_files=$(owned "$old")
   new_files=$(owned "$new")
