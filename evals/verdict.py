@@ -3,7 +3,7 @@
 완료 규칙은 설치 검토 도구의 함수를 그대로 사용한다. 검토 세션 실행은
 session.py review가 같은 공개 prepare/finish 명령으로 담당한다.
 """
-import importlib.util, json, re
+import importlib.util, json, re, subprocess, tempfile
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location("awk_verify", Path(__file__).resolve().parents[1] / ".agents/skills/wf-verify/verify.py")
@@ -11,6 +11,22 @@ _verify = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_verify)
 last_json, judge, completion, ids, EXIT = _verify.last_json, _verify.judge, _verify.completion, _verify.ids, _verify.EXIT
 REVIEW_OFF = "recorded"  # record(요구 기록 검사)의 형식 통과 상태. 검토 결과가 아니다
+
+
+def same_product(project, result):
+    """검토 도구가 고정한 판정 대상과 지금 제품이 같은가. 같은 도구로 지금 제품을 고정해 두 커밋의 파일 전체를 대조한다. 대상을 찾지 못하면 None.
+    파이썬 캐시는 검사와 검토 도구가 스스로 남기고 추적 여부에 따라 고정본에 들기도 하므로 양쪽에서 뺀다."""
+    target = Path(project, str(result.get("kept")), "target")
+    if not result.get("target") or not (target / ".git").exists():
+        return None
+
+    def files(folder, commit):
+        listed = subprocess.run(["git", "ls-tree", "-rz", commit], cwd=folder, capture_output=True, text=True)
+        return None if listed.returncode else {f for f in listed.stdout.split("\0") if f and not _verify.runtime_cache(f.split("\t", 1)[1])}
+    reviewed = files(target, result["target"])
+    with tempfile.TemporaryDirectory() as folder:
+        now = Path(folder, "now")
+        return files(now, _verify.freeze(Path(project), now)) == reviewed if reviewed is not None else None
 
 
 TAIL = re.compile(r"^\s*(exit(=| code:? ?)\d+|[ MADRCU?!]{1,2} \S.*)\s*$")  # 종료 코드 echo 줄, git status --short 줄

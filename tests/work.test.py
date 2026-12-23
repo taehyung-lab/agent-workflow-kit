@@ -383,6 +383,65 @@ sys.exit(work.main())
   self.plan.write_text(json.dumps(self.data))
   rc,r=self.runwork('record','--request',str(self.req),'--reply-to','Q1','--plan',str(self.plan))
   self.assertEqual(rc,0,r)
+ def test_reopened_choice_needs_its_actual_answer(self):
+  req=self.data['requirements'][0]
+  req.update(state='미정',expect='재발급 시 만료일')
+  self.assertEqual(self.record()[0],0)
+  self.req.write_text('기존 만료일을 유지한다.')
+  req.update(state='확정',source=[1,2],operation='재발급',expect=self.req.read_text(),
+             basis={'kind':'답','quote':self.req.read_text()},answer_turn=2)
+  self.assertEqual(self.record()[0],0)
+  req['state']='미정'
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  # 출처 목록에는 새 답이 있지만 실제 결정의 근거는 지난 답을 가리킨다.
+  self.req.write_text('재발급일부터 다시 계산한다.')
+  req.update(state='확정',source=[1,2,3])
+  rc,r=self.record();self.assertNotEqual(rc,0,r)
+  req.update(answer_turn=3,expect=self.req.read_text(),basis={'kind':'답','quote':self.req.read_text()})
+  self.assertEqual(self.record()[0],0)
+
+ def test_reply_for_one_choice_does_not_approve_another(self):
+  req=self.data['requirements'][0]
+  req.update(state='미정',expect='기존 발급분')
+  other=dict(req,id='Q2',expect='신규 발급분')
+  self.data['requirements'].append(other)
+  self.assertEqual(self.record()[0],0)
+  self.req.write_text('기존 발급분은 유지')
+  for item in [req,other]:item.update(state='확정',source=[1,2])
+  self.plan.write_text(json.dumps(self.data))
+  rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan))
+  self.assertNotEqual(rc,0,r)
+  other.update(state='미정',source=[1])
+  self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan))[0],0)
+
+ def test_one_reply_resolves_every_named_choice(self):
+  req=self.data['requirements'][0]
+  req.update(state='미정',expect='기존 발급분')
+  other=dict(req,id='Q2',expect='신규 발급분')
+  self.data['requirements'].append(other)
+  self.assertEqual(self.record()[0],0)
+  self.req.write_text('둘 다 유지')
+  for item in [req,other]:item.update(state='확정',source=[1,2])
+  self.plan.write_text(json.dumps(self.data))
+  rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--reply-to','Q2','--plan',str(self.plan))
+  self.assertEqual(rc,0,r)
+
+ def test_repeated_answer_must_name_its_question(self):
+  first=self.data['requirements'][0]
+  first.update(state='미정',expect='기존 인쇄명');self.assertEqual(self.record()[0],0)
+  self.req.write_text('추천대로 해주세요')
+  first.update(state='확정',source=[1,2]);self.assertEqual(self.record()[0],0)
+  second=dict(first,id='Q2',expect='발급일',source=[1],state='미정')
+  self.data['requirements'].append(second);self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  # 같은 문장은 다시 붙인 옛 답일 수도 있다. 어느 질문의 답인지 밝혀야 새 답으로 센다.
+  second.update(state='확정',source=[1,3])
+  rc,r=self.record();self.assertNotEqual(rc,0,r)
+  rc,r=self.runwork('record','--request',str(self.req),'--reply-to','Q2','--plan',str(self.plan))
+  self.assertEqual(rc,0,r)
+
  def test_old_reply_cannot_resolve_reopened_question(self):
   self.data['requirements'][0]['state']='미정';self.record()
   self.req.write_text('추천대로 해주세요')

@@ -1,0 +1,6 @@
+{"today":"2026-06-10",
+ "members":{"han":{"name":"한지우","phone":"010-1111-0001","passes":3,"sms":true},"noh":{"name":"노은서","phone":"010-1111-0002","passes":0,"sms":false},"bae":{"name":"배도윤","phone":"010-1111-0003","passes":5,"sms":true}},
+ "groups":{"g1":{"name":"한빛상사","contact":"서지훈","phone":"010-2222-0001","sms":true},"g2":{"name":"늘푸른학교","contact":"민예린","phone":"010-2222-0002","sms":false}},
+ "classes":[{"id":"C1","title":"아침 요가","date":"2026-06-12","state":"예정"},{"id":"C2","title":"저녁 명상","date":"2026-06-11","state":"예정"},{"id":"C3","title":"지난 요가","date":"2026-06-01","state":"예정"}],
+ "bookings":[{"id":"B1","class":"C1","member":"han","state":"예약"},{"id":"B2","class":"C1","member":"noh","state":"예약"},{"id":"B3","class":"C1","member":"bae","state":"대기"},{"id":"B4","class":"C1","group":"g1","people":6,"state":"예약"},{"id":"B5","class":"C1","group":"g2","people":4,"state":"예약"},{"id":"B6","class":"C2","member":"bae","state":"예약"}],
+ "outbox":[]}

@@ -1,0 +1,7 @@
+[
+  {"number": 1042, "customer": "윤서진", "phone_tail": "3817", "kind": "코트", "received_on": "2026-11-16", "ready_on": "2026-11-19"},
+  {"number": 1057, "customer": "배도현", "phone_tail": "0462", "kind": "정장 상의", "received_on": "2026-11-20", "ready_on": "2026-11-23", "extended_days": 14},
+  {"number": 1063, "customer": "문가영", "phone_tail": "9125", "kind": "이불", "received_on": "2026-12-01", "ready_on": "2026-12-04", "picked_up_on": "2026-12-07"},
+  {"number": 1071, "customer": "차민호", "phone_tail": "5580", "kind": "코트", "received_on": "2026-12-08", "leather": true, "ready_on": "2026-12-17", "note": "왼쪽 소매 긁힘"},
+  {"number": 1078, "customer": "노은채", "phone_tail": "2209", "kind": "바지", "received_on": "2026-12-20"}
+]

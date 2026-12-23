@@ -111,10 +111,21 @@ def preserve_choices(events, plan, source_items, reviewed=()):
         if key not in requirements:
             raise ValueError(f'{key}: 미정인 선택을 다음 계획에서 지울 수 없다')
         requirement = requirements[key]
-        if requirement['state'] != '미정':
-            if key not in reviewed and not any(source_items[n - 1]['sha256'] not in original_sources or
-                       (n > original_count and key in source_items[n - 1].get('reply_to', [])) for n in requirement['source']):
-                raise ValueError(f'{key}: 미정 해소에는 새 사용자 답의 출처가 필요하다')
+        if requirement['state'] == '미정' or key in reviewed:
+            continue
+        # 전체 출처에는 이전 결정도 남는다. 실제 답을 지정했다면 그 발화만 판정한다.
+        turns = requirement['source']
+        if requirement.get('answer_turn') is not None and requirement['state'] == '확정' and requirement['basis']['kind'] == '답':
+            turns = [requirement['answer_turn']]
+        for number in turns:
+            if number <= original_count:
+                continue
+            source = source_items[number - 1]
+            questions = source.get('reply_to', [])
+            if key in questions or (not questions and source['sha256'] not in original_sources):
+                break
+        else:
+            raise ValueError(f'{key}: 미정 해소에는 새 사용자 답의 출처가 필요하다')
 
 
 def sources(events):

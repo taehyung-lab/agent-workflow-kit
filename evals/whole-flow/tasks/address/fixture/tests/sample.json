@@ -1,0 +1,11 @@
+{
+  "fees": {"서울": 3000, "부산": 4000, "제주": 7000},
+  "goods": {"book": {"price": 12000, "cold": false}, "lamp": {"price": 30000, "cold": false}, "kimchi": {"price": 20000, "cold": true}, "desk": {"price": 90000, "cold": false}},
+  "orders": {
+    "O1": {"customer": "ara", "region": "부산", "lines": [{"item": "book", "state": "준비"}, {"item": "lamp", "state": "준비"}], "fee": 4000},
+    "O2": {"customer": "ara", "region": "서울", "lines": [{"item": "kimchi", "state": "준비"}], "fee": 3000},
+    "O3": {"customer": "bin", "region": "서울", "lines": [{"item": "desk", "state": "준비"}], "fee": 0}
+  },
+  "payments": [{"order": "O1", "amount": 46000, "why": "주문"}, {"order": "O2", "amount": 23000, "why": "주문"}, {"order": "O3", "amount": 90000, "why": "주문"}],
+  "labels": []
+}

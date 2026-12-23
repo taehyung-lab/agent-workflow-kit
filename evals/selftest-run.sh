@@ -10,6 +10,8 @@ kitdir=$(cd -- "$here/.." && pwd -P)
 REF=$(git -C "$kitdir" rev-parse HEAD)
 python3 -I "$kitdir/tests/document-links.test.py" && ok "문서 경로와 제목 연결" || ng "문서 경로와 제목 연결"
 python3 -I "$kitdir/tests/selftest-snapshot.test.py" && ok "전체 시험 고정본 격리" || ng "전체 시험 고정본 격리"
+python3 -I "$here/whole-flow/test_coverage.py" && ok "요청 조건과 비교 채점" || ng "요청 조건과 비교 채점"
+python3 -I "$here/whole-flow/test_followup.py" && ok "되묻기 갈래와 대화 집계" || ng "되묻기 갈래와 대화 집계"
 python3 -I "$here/room-changes/test.py" && ok "회의실 연속 변경과 잘못된 사본" || ng "회의실 연속 변경"
 python3 -I "$here/improvement/test.py" && ok "예매 개선 분석의 동작 대조" || ng "예매 개선 분석의 동작 대조"
 # 교체한 환경과 이를 공유하는 사례가 실제로 준비되는지 확인한다(표본 판정만으로는 끊긴 source 경로를 못 찾는다).
