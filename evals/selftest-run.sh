@@ -14,6 +14,7 @@ python3 -I "$here/whole-flow/test_coverage.py" && ok "요청 조건과 비교 �
 python3 -I "$here/whole-flow/test_followup.py" && ok "되묻기 갈래와 대화 집계" || ng "되묻기 갈래와 대화 집계"
 python3 -I "$here/room-changes/test.py" && ok "회의실 연속 변경과 잘못된 사본" || ng "회의실 연속 변경"
 python3 -I "$here/improvement/test.py" && ok "예매 개선 분석의 동작 대조" || ng "예매 개선 분석의 동작 대조"
+python3 -IB "$here/action-paths/check.py" && ok "확인과 실행 사이 권한 변경 예제" || ng "확인과 실행 사이 권한 변경 예제"
 # 교체한 환경과 이를 공유하는 사례가 실제로 준비되는지 확인한다(표본 판정만으로는 끊긴 source 경로를 못 찾는다).
 for fixture in cases/button-followthrough cases/recommend-from-context holdout/recommend-missing-goal; do
   fixture_dir=$(mktemp -d)
