@@ -67,7 +67,8 @@ def one(job):
     work = Path(tempfile.mkdtemp(prefix="real-"))
     project, kit = work / "p", work / "kit"
     try:
-        subprocess.run(["cp", "-cR", str(root / "base" / task), str(project)], check=True)  # APFS 복제라 자리를 더 쓰지 않는다
+        clone = ["-cR"] if sys.platform == "darwin" else ["-R", "--reflink=auto"]  # 파일 시스템이 지원하면 복제라 자리를 더 쓰지 않는다
+        subprocess.run(["cp", *clone, str(root / "base" / task), str(project)], check=True)
         session.kit_checkout(ref, kit)
         base = prepare(project, kit)
         flow.hide_exam(kit)
