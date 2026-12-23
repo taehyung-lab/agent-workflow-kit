@@ -19,11 +19,6 @@ import session, transcript  # noqa: E402
 BEGIN, END = "<!-- agent-workflow-kit:begin -->", "<!-- agent-workflow-kit:end -->"
 
 
-class LocalClaude(session.Claude):
-    def _flags(self):  # 실무 계정에 연결된 메일·일정 도구를 끊는다
-        return super()._flags() + ["--strict-mcp-config"]
-
-
 def install(project, kit):
     """저장소에 있던 키트를 걷어 내고 비교할 판을 같은 자리에 넣는다. 저장소가 직접 만든 스킬과 규칙은 그대로 둔다."""
     skills = project / ".agents/skills"
@@ -74,7 +69,7 @@ def one(job):
         flow.hide_exam(kit)
         folder = root / "tasks" / task
         prompt = ("/" if harness == "claude" else "$") + (folder / "open").read_text() + " " + (folder / "request.txt").read_text(encoding="utf-8")
-        s = (LocalClaude if harness == "claude" else session.Codex)(project, profile="comparison")
+        s = session.HARNESSES[harness](project, profile="comparison")
         t0 = time.time()
         turn = s.start(prompt, out / f"{name}.t1")
         diff = flow.product_diff(project, base)

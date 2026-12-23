@@ -19,7 +19,7 @@ CLI 자식은 소유한 프로세스 그룹 안에서 정리한다. 원격 취�
   fork(prompt, out)         지금까지의 대화를 이어받은 새 세션에 한 번 묻는다. 원래 세션과 다른 갈래에는 남지 않는다
   review(directory, prompt, log)  검토자 세션 한 번(구현자와 다른 새 세션). 종료 코드, 하네스가 없으면 None
   version()                 하네스 버전 한 줄
-  close(rollout)            임시 홈 정리. Codex 는 그 전에 세션 원본 기록을 rollout 에 남긴다
+  close(rollout)            비교용 임시 홈 정리. Codex 는 그 전에 세션 원본 기록을 rollout 에 남긴다
 """
 import hashlib, fnmatch, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from collections import namedtuple
@@ -301,7 +301,7 @@ class Harness:
     def _turn(self, cmd, out, limit=LIMIT, **how):
         environment = {**os.environ, **how.pop('env', {})}
         if self.profile == 'comparison':
-            for key in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'AWK_SESSION_ID'):
+            for key in ('CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'AWK_SESSION_ID'):
                 environment.pop(key, None)
             limit = 1800
         rc = _run(cmd, out, limit, env=environment, **how)
@@ -334,16 +334,36 @@ class Harness:
         pass
 
 
+def _claude_home():
+    """비교용 임시 홈. 개인 지침(~/.agents·~/.claude)은 없고 로그인만 이어진다. 인증 정보는 복사하지 않고 원래 자리를 가리킨다."""
+    home = Path(tempfile.mkdtemp())
+    for rel in ("Library/Keychains",) if sys.platform == "darwin" else (".claude/.credentials.json",):
+        source = Path.home() / rel
+        if source.exists():
+            (home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / rel).symlink_to(source)
+    return str(home)
+
+
 class Claude(Harness):
-    """Claude Code. 사용자 홈(~/.claude)을 그대로 쓴다(전역 지침·플러그인·훅이 함께 돈다)."""
+    """Claude Code. 평소에는 사용자 홈(~/.claude)을 그대로 쓰고(전역 지침·플러그인·훅이 함께 돈다), 비교에서는 세션마다 임시 홈을 쓰고 계정에 연결된 메일·일정 도구를 끊는다."""
     name = "claude"
     FLAGS = ["--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--max-turns", "30"]
+
+    def __init__(self, project=None, entry=None, profile="personal"):
+        super().__init__(project, entry, profile)
+        self.home = _claude_home() if project is not None and profile == "comparison" else None
+
+    def _turn(self, cmd, out, limit=LIMIT, **how):
+        if self.home:
+            how["env"] = {**how.get("env", {}), "HOME": self.home}
+        return super()._turn(cmd, out, limit, **how)
 
     def _flags(self):
         # entry 가 있으면 사용자 설정(~/.claude 의 CLAUDE.md·플러그인)을 이 세션에서만 읽지 않게 하고 그 글을 시스템 지침 끝에 넣는다.
         if self.profile == 'comparison':
             return ["--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-                    "--max-turns", "80", "--setting-sources", "project", *_model_flags("claude")]
+                    "--max-turns", "80", "--setting-sources", "project", "--strict-mcp-config", *_model_flags("claude")]
         return self.FLAGS + _model_flags("claude") + (["--setting-sources", "project,local", "--append-system-prompt", self.entry] if self.entry else [])
 
     def start(self, prompt, out):
@@ -363,6 +383,10 @@ class Claude(Harness):
         exe = shutil.which("claude")
         return exe and _review([exe, "-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", "Read,Grep,Glob,Bash", "--max-turns", "30", *_model_flags("claude")],
                                directory, log)
+
+    def close(self, rollout=None):
+        if self.home:
+            shutil.rmtree(self.home, ignore_errors=True)  # 링크는 끊기만 하고 가리키는 폴더는 지우지 않는다
 
 
 def _codex_home(entry=None, isolated=False):

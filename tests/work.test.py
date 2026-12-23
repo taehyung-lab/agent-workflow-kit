@@ -131,6 +131,128 @@ class WorkTest(unittest.TestCase):
   second=self.prepare_direct(output)
   self.assertNotIn('obsolete-case',Path(second['prompt_file']).read_text())
 
+ # 반려 이력: 해결되지 않은 문제가 다음 검토에서 잊히지 않는다
+ def required_of(self,review):return json.loads((Path(review['kept'])/'pending.json').read_text())['required']
+ def pass_all(self,review,only=None):
+  r=self.finish_direct(review,{'verdict':'OK','conditions':[{'id':i,'result':'충족','evidence':'재현되지 않음'} for i in only or self.required_of(review)]})
+  return json.loads(r.stdout)
+ def send_back(self,review,evidence='저장이 두 번 된다',**extra):
+  r=self.finish_direct(review,{'verdict':'RETURN','return_reason':'결함','conditions':[{'id':'V1','result':'미충족','evidence':evidence,**extra}]})
+  return json.loads(r.stdout)
+ def carried(self,review):
+  return [i for i in self.required_of(review) if not i.startswith('TV')]
+
+ def test_follow_up_answer_keeps_the_returned_defect(self):
+  for grow in ('append','file'):
+   with self.subTest(grow):
+    self.req.write_text('저장을 고쳐 주세요 '+grow)
+    first=self.prepare_direct(); self.assertEqual(self.send_back(first)['state'],'returned')
+    follow=self.root/(grow+'.txt'); follow.write_text('네 진행해 주세요')
+    if grow=='append': self.req.write_text(self.req.read_text()+'\n네 진행해 주세요'); more=[]
+    else: more=['--request',str(follow)]
+    r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),*more,'--output',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+    second=json.loads(r.stdout)
+    self.assertEqual(second['round'],1)  # 새 답은 새 검토 횟수로 센다
+    self.assertEqual(len(self.carried(second)),1)
+    prompt=Path(second['prompt_file']).read_text()
+    self.assertNotIn('저장이 두 번 된다',prompt)  # 독립 판정이 먼저다
+    listed=next(Path(second['kept']).glob('earlier-findings.json'))
+    self.assertIn('저장이 두 번 된다',listed.read_text()); self.assertIn(str(listed),prompt)
+    forgot=self.pass_all(second,['TV1'])
+    self.assertNotEqual(forgot['completion'],'verified'); self.assertIn(self.carried(second)[0],forgot['reason'])
+    third=json.loads(subprocess.run(r.args,cwd=self.repo,capture_output=True,text=True).stdout)
+    self.assertEqual(self.pass_all(third)['completion'],'verified')
+
+ def test_removing_the_follow_up_does_not_drop_the_defect(self):
+  original=self.req.read_text(); self.req.write_text(original+'네 진행해 주세요\n')
+  self.send_back(self.prepare_direct()); self.req.write_text(original)
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_defect_from_one_of_two_prepared_reviews_blocks_the_other(self):
+  first=self.prepare_direct(); second=self.prepare_direct()
+  self.send_back(first); result=self.pass_all(second)
+  self.assertEqual(result['completion'],'unverified'); self.assertIn('저장이 두 번 된다',result['reason'])
+
+ def test_replaced_preparation_cannot_complete_late(self):
+  first=self.prepare_direct(); second=self.prepare_direct()
+  self.assertEqual(self.pass_all(first)['completion'],'unverified')
+  self.assertEqual(self.pass_all(second)['completion'],'verified')
+
+ def test_old_pass_is_history_after_a_later_return(self):
+  first=self.prepare_direct(); self.assertEqual(self.pass_all(first)['completion'],'verified')
+  self.assertEqual(self.pass_all(first)['completion'],'verified')
+  self.send_back(self.prepare_direct()); again=self.pass_all(first)
+  self.assertEqual((again['completion'],again['target_state']),('unverified','ok'))
+  self.assertEqual(json.loads((Path(first['kept'])/'result.json').read_text())['completion'],'verified')
+
+ def test_committed_edit_in_review_copy_voids_the_answer(self):
+  review=self.prepare_direct(); copy=review['target_dir']
+  (Path(copy)/'app.txt').write_text('edited')
+  subprocess.run(['git','-c','user.name=x','-c','user.email=x@invalid','commit','-qam','edit'],cwd=copy,check=True)
+  self.assertEqual(self.pass_all(review)['completion'],'unverified')
+
+ def test_same_condition_name_does_not_settle_another_defect(self):
+  self.send_back(self.prepare_direct(),'첫 문제'); second=self.prepare_direct()
+  self.assertNotEqual(self.pass_all(second,['TV1','V1'])['completion'],'verified')
+
+ def test_mixed_missed_check_and_defect_need_separate_answers(self):
+  self.finish_direct(self.prepare_direct(),{'verdict':'RETURN','conditions':[
+   {'id':'V1','result':'미충족','missed_check':True,'evidence':'검사가 놓친 장면'},
+   {'id':'V2','result':'미충족','evidence':'실제 결함'}]})
+  second=self.prepare_direct(); prompt=Path(second['prompt_file']).read_text()
+  self.assertIn('검사가 놓친 장면',prompt); self.assertNotIn('실제 결함',prompt)
+  self.assertEqual(len(self.carried(second)),2)
+  self.assertNotEqual(self.pass_all(second,['TV1','V1'])['completion'],'verified')
+
+ def test_reason_only_return_is_also_remembered(self):
+  self.finish_direct(self.prepare_direct(),{'verdict':'RETURN','return_reason':'사유만 적은 결함','conditions':[]})
+  second=self.prepare_direct(); self.assertEqual(len(self.carried(second)),1)
+  self.assertIn('사유만 적은 결함',(Path(second['kept'])/'earlier-findings.json').read_text())
+
+ def test_settled_defect_is_not_asked_again(self):
+  self.send_back(self.prepare_direct()); second=self.prepare_direct(); pid=self.carried(second)[0]
+  self.finish_direct(second,{'verdict':'RETURN','conditions':[{'id':pid,'result':'충족','evidence':'재현되지 않음'},{'id':'V9','result':'미충족','evidence':'다른 문제'}]})
+  self.req.write_text(self.req.read_text()+'네 진행해 주세요\n'); third=self.prepare_direct()
+  text=(Path(third['kept'])/'earlier-findings.json').read_text()
+  self.assertIn('다른 문제',text); self.assertNotIn('저장이 두 번 된다',text)
+
+ def test_defect_is_kept_when_request_grows_before_the_answer_is_recorded(self):
+  first=self.prepare_direct(); self.req.write_text(self.req.read_text()+'네 진행해 주세요\n')
+  self.assertEqual(self.send_back(first)['completion'],'unverified')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_design_reviews_do_not_use_up_product_reviews(self):
+  for _ in range(2): self.send_back(self.prepare_direct())
+  (self.repo/'app.txt').write_text('after'); product=self.prepare_direct()
+  self.assertEqual(product.get('state'),'ready',product)
+  self.assertEqual(self.pass_all(product)['completion'],'verified')
+
+ def test_product_review_limit_still_holds(self):
+  (self.repo/'app.txt').write_text('after')
+  self.send_back(self.prepare_direct()); self.assertEqual(self.send_back(self.prepare_direct())['state'],'incomplete')
+  r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+  self.assertEqual(json.loads(r.stdout)['state'],'incomplete')
+
+ def test_interrupted_preparation_can_be_resumed(self):
+  self.prepare_direct(); self.assertEqual(self.pass_all(self.prepare_direct())['completion'],'verified')
+
+ def test_other_work_does_not_receive_the_defect(self):
+  self.req.write_text('주문을 고쳐 주세요'); self.send_back(self.prepare_direct())
+  for other in ('회원을 고쳐 주세요','주문을 고쳐 주세요. 이번에는 환불입니다'):
+   self.req.write_text(other); review=self.prepare_direct()
+   self.assertEqual(self.carried(review),[]); self.assertEqual(self.pass_all(review)['completion'],'verified')
+
+ def test_simultaneous_answers_keep_both_defects(self):
+  reviews=[self.prepare_direct() for _ in range(6)]; tool=str(TOOL.with_name('verify.py'))
+  running=[]
+  for n,review in enumerate(reviews):
+   p=subprocess.Popen(['python3',tool,'finish','--round',review['kept'],'--check','PASS'],cwd=self.repo,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
+   p.stdin.write(json.dumps({'verdict':'RETURN','conditions':[{'id':'V1','result':'미충족','evidence':f'문제 {n}'}]})); running.append(p)
+  for p in running: p.stdin.close()
+  for p in running: p.wait()
+  self.req.write_text(self.req.read_text()+'네 진행해 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),6)
+
  def test_record_and_check(self):
   rc,r=self.record();self.assertEqual(rc,0);self.assertEqual((self.work/'sources/0001.txt').read_bytes(),self.req.read_bytes())
   rc,r=self.runwork('check');self.assertEqual(r['check'],'PASS');self.assertEqual(r['completion'],'review-missing');self.assertNotEqual(rc,0)

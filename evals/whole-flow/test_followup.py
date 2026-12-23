@@ -713,7 +713,7 @@ class RealRepository(unittest.TestCase):
             (task / "open").write_text("wf-improve")
             (task / "request.txt").write_text("탭을 정리해 주세요")
             real = runpy.run_path(str(HERE / "real.py"))["one"]
-            with patch.dict(real.__globals__, root=root, out=root), patch.object(real.__globals__["session"], "Codex", Session), \
+            with patch.dict(real.__globals__, root=root, out=root), patch.dict(real.__globals__["session"].HARNESSES, codex=Session), \
                     patch.object(real.__globals__["session"], "kit_checkout", kit_with_exam):
                 line = real((1, "tabs", "codex", "local"))
             self.assertTrue((root / "tabs-codex-local-1.json").exists(), line)
@@ -740,9 +740,10 @@ class ReviewedRun(unittest.TestCase):
                     if isinstance(step, str):
                         run("sh", "-c", step).check_returncode()
                         continue
-                    final = {"verdict": "OK" if step else "RETURN", "return_reason": "" if step else "값이 다르다",
-                             "conditions": [{"id": "TV1", "result": "충족" if step else "미충족", "evidence": "python3 app.py 실행 결과"}]}
                     ready = json.loads(run(sys.executable, "-I", tool, "prepare", "--request", str(request)).stdout.splitlines()[-1])
+                    required = json.loads(Path(ready["kept"], "pending.json").read_text())["required"] if step else ["TV1"]
+                    final = {"verdict": "OK" if step else "RETURN", "return_reason": "" if step else "값이 다르다",
+                             "conditions": [{"id": rid, "result": "충족" if step else "미충족", "evidence": "python3 app.py 실행 결과"} for rid in required]}
                     done = run(sys.executable, "-I", tool, "finish", "--round", ready["kept"], "--check", "PASS", input=json.dumps(final, ensure_ascii=False))
                     if (json.loads(done.stdout.splitlines()[-1])["state"] == "ok") is not step:
                         raise AssertionError(done.stdout + done.stderr)
