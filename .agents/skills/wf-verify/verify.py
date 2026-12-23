@@ -104,6 +104,11 @@ def last_json(text):
     return None, "답 끝의 최종 결과 JSON 이 끊기거나 형식이 틀렸다(앞선 JSON 으로 대신하지 않는다)"
 
 
+def unmet_conditions(conditions):
+    """반려의 까닭이 된 조건. 판정과 반려 이력이 같은 기준을 쓴다."""
+    return [c for c in conditions if isinstance(c, dict) and c.get("result") != "충족"]
+
+
 def judge(final, required=()):
     """검증자 답 → {"state": ok|returned|unverified, "reason", "conditions", "out_of_scope"}.
     ok: verdict OK, 조건이 하나 이상이고 모두 충족·근거 있음, 필수 조건 ID 가 모두 있음. returned: RETURN 과 사유. 그 밖은 unverified."""
@@ -117,7 +122,7 @@ def judge(final, required=()):
     verdict = str(v.get("verdict", "")).strip().upper()
     if verdict == "RETURN":
         reason = str(v.get("return_reason") or "").strip()
-        failed = [c for c in conds if isinstance(c, dict) and c.get("result") != "충족"]
+        failed = unmet_conditions(conds)
         if not reason and not failed:
             return {**out, "state": "unverified", "reason": "사유 없는 RETURN"}
         recheck = []
@@ -971,7 +976,8 @@ def continues(new, old):
 
 class ReviewHistory:
     """한 작업 폴더의 반려된 문제와 마지막 검토 준비. locked 안에서 읽고 저장한다.
-    work: {"scope", "base", "requests"}. 범위와 기준 커밋이 같고 한쪽 요청이 다른 쪽을 이어 가면 같은 업무다."""
+    work: {"scope", "base", "requests"}. scope 는 작업 기록·지도·작업 폴더이고, 없으면 기준 커밋이 업무를 가른다.
+    같은 작업에서 한쪽 요청이 다른 쪽을 이어 가면 같은 업무다. 작업 기록에 대상 저장소를 더해도 이어진다."""
 
     def __init__(self, directory):
         self.path = Path(directory, "history.json")
@@ -982,7 +988,8 @@ class ReviewHistory:
 
     @staticmethod
     def same_work(a, b):
-        return (a["scope"], a["base"]) == (b["scope"], b["base"]) and (continues(a["requests"], b["requests"]) or continues(b["requests"], a["requests"]))
+        same_place = a["scope"] == b["scope"] and (a["scope"] is not None or a["base"] == b["base"])
+        return same_place and (continues(a["requests"], b["requests"]) or continues(b["requests"], a["requests"]))
 
     def open_findings(self, work):
         return [f for f in self.data["findings"] if not f.get("settled") and self.same_work(f["work"], work)]
@@ -995,7 +1002,7 @@ class ReviewHistory:
         return any(p["kept"] == kept for p in self.data["prepared"])
 
     def record(self, work, kept, answer, given, settle, reproducible):
-        """검토 답을 이력에 반영한다. given: 이번 검토에 넘긴 {조건 ID: 문제 번호}. settle: 현재 대상의 판정이라 해소를 인정하는가.
+        """검토 답을 이력에 반영한다. given: 이번 검토에 넘긴 {조건 ID: 문제 번호}. settle: 현재 대상을 본 최신 검토라 해소를 인정하는가.
         reproducible: 검사 누락의 재현 장면을 다음 검토 입력에 바로 넣어도 되는가."""
         verdict, _ = last_json(answer)
         if verdict is None:
@@ -1003,7 +1010,7 @@ class ReviewHistory:
         listed = verdict.get("conditions")
         conditions = [c for c in listed if isinstance(c, dict)] if isinstance(listed, list) else []
         reason = str(verdict.get("return_reason") or "").strip()
-        failed = [c for c in conditions if c.get("result") in ("미충족", "미확인")]
+        failed = unmet_conditions(conditions)
         if not failed and reason and str(verdict.get("verdict", "")).strip().upper() == "RETURN":
             failed = [{"evidence": reason}]
         findings = {f["number"]: f for f in self.data["findings"]}
@@ -1013,6 +1020,7 @@ class ReviewHistory:
             if rid in given:
                 still_open.add(rid)
                 findings[given[rid]]["evidence"] += "\n다시 확인: " + evidence
+                findings[given[rid]].pop("settled", None)
                 continue
             missed = c.get("missed_check") is True and c.get("result") == "미충족" and re.fullmatch(ID, rid) is not None
             self.data["findings"].append({"number": len(self.data["findings"]) + 1, "work": work, "kept": kept, "id": rid, "result": c.get("result"),
@@ -1385,17 +1393,16 @@ def finish_round(keep, pd, check, answer):
     touched, changed = edited_copies(pd), stale(pd)
     verdict = judge(answer, pd["required"])
     result.update(conditions=verdict.get("conditions", []), out_of_scope=verdict.get("out_of_scope", []), final=answer)
+    # 판정이 무효이거나 제품이 먼저 바뀌어도 답에 나온 문제는 기억한다. 해소는 현재 대상을 그대로 본 최신 검토만 인정한다.
+    history.record(work, str(keep), answer, pd.get("given", {}), settle=not touched and not changed and history.is_latest(str(keep)),
+                   reproducible=not touched and verdict["state"] == "returned" and ReviewInputs.current(pd.get("inputs")))
+    history.save()
     if touched:
         result.update(state="unverified", reason="검토자가 판정 대상의 추적 파일을 바꿨다: " + " ".join(touched[:5]))
+    elif verdict["state"] == "returned" and len(ran) + 1 >= rounds_max:
+        result.update(state="incomplete", reason=f"재검토 한도({rounds_max})에 닿았다: 마지막 판정 RETURN. {verdict['reason']}")
     else:
-        # 제품이 먼저 바뀌어도 답에 나온 문제는 기억한다. 해소는 현재 대상을 본 답만 인정한다.
-        history.record(work, str(keep), answer, pd.get("given", {}), settle=not changed,
-                       reproducible=verdict["state"] == "returned" and ReviewInputs.current(pd.get("inputs")))
-        history.save()
-        if verdict["state"] == "returned" and len(ran) + 1 >= rounds_max:
-            result.update(state="incomplete", reason=f"재검토 한도({rounds_max})에 닿았다: 마지막 판정 RETURN. {verdict['reason']}")
-        else:
-            result.update(state=verdict["state"], reason=verdict.get("reason", ""))
+        result.update(state=verdict["state"], reason=verdict.get("reason", ""))
     blocked = ""
     if changed:
         blocked = "검토 근거를 현재와 대조할 수 없다(제품 파일·지도 기준·원문·산출물 변경 또는 구기록). 고정 대상의 판정은 현재 결과가 아니다"
