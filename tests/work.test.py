@@ -416,6 +416,18 @@ sys.exit(work.main())
   self.plan.write_text(json.dumps(self.data))
   self.assertEqual(self.runwork('record','--request',str(self.req),'--reply-to','R1','--plan',str(self.plan))[0],0)
 
+ def test_one_reply_resolves_every_named_choice(self):
+  req=self.data['requirements'][0]
+  req.update(state='미정',expect='기존 발급분')
+  other=dict(req,id='Q2',expect='신규 발급분')
+  self.data['requirements'].append(other)
+  self.assertEqual(self.record()[0],0)
+  self.req.write_text('둘 다 유지')
+  for item in [req,other]:item.update(state='확정',source=[1,2])
+  self.plan.write_text(json.dumps(self.data))
+  rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--reply-to','Q2','--plan',str(self.plan))
+  self.assertEqual(rc,0,r)
+
  def test_old_reply_cannot_resolve_reopened_question(self):
   self.data['requirements'][0]['state']='미정';self.record()
   self.req.write_text('추천대로 해주세요')
