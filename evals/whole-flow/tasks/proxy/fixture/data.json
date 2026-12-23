@@ -1,0 +1,21 @@
+{
+  "today": "2026-06-01",
+  "people": {
+    "gang": {"name": "강대표", "team": "head"},
+    "cfo": {"name": "재무이사", "team": "head"},
+    "yun": {"name": "윤팀장", "team": "sales"},
+    "seok": {"name": "석대리", "team": "sales"},
+    "mira": {"name": "미라", "team": "sales"},
+    "tak": {"name": "탁팀장", "team": "design"},
+    "bom": {"name": "봄", "team": "design"}
+  },
+  "teams": {
+    "head": {"name": "본부", "lead": "gang", "parent": null},
+    "sales": {"name": "영업팀", "lead": "yun", "parent": "head"},
+    "design": {"name": "디자인팀", "lead": "tak", "parent": "head"}
+  },
+  "requests": [
+    {"id": 1, "kind": "leave", "amount": 0, "by": "mira", "on": "2026-05-31", "state": "대기", "approver": "yun", "decided_by": null, "decided_on": null}
+  ],
+  "outbox": []
+}

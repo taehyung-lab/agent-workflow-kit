@@ -30,7 +30,8 @@ region() { awk -v b="$begin" -v e="$end" '$0==b{f=1} f{print} $0==e{f=0}'; }
 # 파일 $1에 시작·끝 표시가 하나씩 순서대로 있는지 확인한다
 markers_ok() { awk -v b="$begin" -v e="$end" '$0==b{nb++; if(ne)bad=1} $0==e{ne++} END{exit !(nb==1 && ne==1 && !bad)}' "$1"; }
 # 줄 목록 $2에 줄 $1이 있는지 확인한다
-listed() { printf '%s\n' "$2" | grep -qxF -- "$1"; }
+# grep -q 는 찾는 즉시 끝나므로 파이프로 받으면 보내던 쪽이 실패해 pipefail 이 결과를 뒤집는다. 이 파일의 grep -q 는 파이프로 받지 않는다
+listed() { grep -qxF -- "$1" <<<"$2"; }
 # 키트가 쓰는 경로 $@의 상위 폴더가 심링크이거나 폴더가 아니면 멈춘다(쓰기가 대상 밖으로 나가지 않게)
 parents_ok() {
   local p d
@@ -282,11 +283,11 @@ install_update() {
   [ ! -L "$version_file" ] || fail "$version_file is a symlink; replace it with the plain file it points to"
   [ -f "$version_file" ] || fail "Not installed: $version_file missing"
   old=$(cat "$version_file")
-  printf '%s\n' "$old" | grep -qxE '[0-9a-f]{40}' || fail "Invalid version in $version_file: $old"
+  grep -qxE '[0-9a-f]{40}' <<<"$old" || fail "Invalid version in $version_file: $old"
   kit cat-file -e "$old^{commit}" 2>/dev/null || fail "Installed version $old not found in kit; fetch it first"
   [ ! -L AGENTS.md ] || fail 'AGENTS.md is a symlink; update the file it points to by hand'
   [ -f AGENTS.md ] && markers_ok AGENTS.md || fail 'AGENTS.md has no single kit region; see README to mark it once'
-  kit show "$old:AGENTS.md" | grep -qxF "$begin" || fail "Installed version $old predates kit region; see README to mark it once"
+  grep -qxF "$begin" <(kit show "$old:AGENTS.md") || fail "Installed version $old predates kit region; see README to mark it once"
   cmp -s <(region < AGENTS.md) <(kit show "$old:AGENTS.md" | region) || changed="$changed AGENTS.md(kit-region)"
   old_files=$(owned "$old")
   new_files=$(owned "$new")

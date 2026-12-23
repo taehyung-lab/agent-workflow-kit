@@ -66,6 +66,26 @@ for name in ENTRY + INTERNAL:
 
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
 # flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
+# 파일이 있어도 역할을 잘못 연결하거나 인계를 지우거나, 정하지 않은 역할로 새 길을 내면 발견한다.
+handoffs = {
+    "wf": roles - {"wf"},
+    "wf-define": set(),
+    "wf-improve": {"wf-design"},
+    "wf-design": {"wf-define", "wf-improve", "wf-build"},
+    "wf-build": {"wf", "wf-verify"},
+    "wf-verify": {"wf", "wf-build"},
+    "wf-review": {"wf-verify"},
+}
+for owner in roles:
+    linked = set(re.findall(r"\]\(\.\./([\w-]+)/SKILL\.md\)", texts.get(f"{owner}/SKILL.md", "")))
+    if extra := linked - handoffs[owner]:
+        bad.append(f"{owner} 가 정한 곳 밖의 역할을 직접 가리킨다: {sorted(extra)}")
+for owner, destinations in handoffs.items():
+    body = texts.get(f"{owner}/SKILL.md", "")
+    for role in sorted(destinations):
+        if f"[{role}](../{role}/SKILL.md)" not in body:
+            bad.append(f"{owner} → {role} 인계 링크 확인 필요")
+
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))
 headings = set()

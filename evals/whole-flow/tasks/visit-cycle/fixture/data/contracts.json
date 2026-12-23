@@ -1,0 +1,9 @@
+[
+  {"id": "C-101", "customer": "강도윤", "product": "얼음정수기", "installed_on": "2026-02-17"},
+  {"id": "C-102", "customer": "배수아", "product": "얼음정수기", "installed_on": "2026-03-08"},
+  {"id": "C-103", "customer": "임태오", "product": "얼음정수기", "installed_on": "2026-11-12"},
+  {"id": "C-104", "customer": "조은결", "product": "얼음정수기", "installed_on": "2026-01-05"},
+  {"id": "C-105", "customer": "한지우", "product": "냉온정수기", "installed_on": "2026-04-22"},
+  {"id": "C-106", "customer": "서민재", "product": "비데", "installed_on": "2026-08-28"},
+  {"id": "C-107", "customer": "노하린", "product": "공기청정기", "installed_on": "2026-07-20"}
+]

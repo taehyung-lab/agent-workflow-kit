@@ -1,0 +1,25 @@
+{
+  "today": "2026-03-02",
+  "users": {
+    "kim": {"name": "김담당", "role": "manager"},
+    "lee": {"name": "이담당", "role": "manager"},
+    "an": {"name": "안수강", "role": "learner"},
+    "bae": {"name": "배수강", "role": "learner"},
+    "cho": {"name": "조수강", "role": "learner"},
+    "do": {"name": "도수강", "role": "learner"},
+    "eun": {"name": "은수강", "role": "learner"},
+    "ha": {"name": "하수강", "role": "learner"}
+  },
+  "courses": {
+    "excel": {"title": "엑셀 실무", "manager": "kim", "capacity": 2, "deadline": "2026-03-06", "headcount_on": "2026-03-20", "assignment_due": "2026-04-03", "closed": false, "reminded": false, "headcount_sent": false},
+    "sql": {"title": "SQL 기초", "manager": "lee", "capacity": 3, "deadline": "2026-03-12", "headcount_on": "2026-03-18", "assignment_due": "2026-04-10", "closed": false, "reminded": false, "headcount_sent": false}
+  },
+  "entries": [
+    {"course": "excel", "user": "an", "state": "confirmed"},
+    {"course": "excel", "user": "bae", "state": "confirmed"},
+    {"course": "excel", "user": "cho", "state": "waiting"},
+    {"course": "excel", "user": "do", "state": "waiting"},
+    {"course": "sql", "user": "an", "state": "confirmed"}
+  ],
+  "outbox": []
+}

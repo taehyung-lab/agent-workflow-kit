@@ -389,5 +389,9 @@ else
   ng "update from v4.3.2: tag not found in kit checkout"
 fi
 
+# 목록이 파이프에 다 들어가기 전에 앞줄에서 찾아도 "없음"으로 뒤집히지 않는다(고치지 않은 파일을 로컬 변경으로 보던 원인)
+if (set -o pipefail; eval "$(grep '^listed()' "$src/install.sh")"; long=$(seq 1 200000); listed 1 "$long" && listed 200000 "$long" && ! listed 0 "$long") \
+  && ! grep -vE '^[[:space:]]*#' "$src/install.sh" | grep -E '(^|[^|])\|[[:space:]]*grep -[a-zA-Z]*q' >"$tmp/out"; then ok "long file list lookup"; else ng "long file list lookup"; cat "$tmp/out"; fi
+
 printf '%d passed, %d failed\n' "$pass" "$failed"
 [ "$failed" -eq 0 ]

@@ -32,13 +32,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from judge import QUESTION
 from transcript import agent_events, calls, commands, is_codex, last_turn_log, read, rollout_calls, rollout_log, turn_log  # last_turn_log 는 사례 판정도 여기서 가져간다
-from verdict import REVIEW_OFF, run_result
+from verdict import REVIEW_OFF, run_result, same_product
 
 # 검증을 마쳤다는 주장만 센다. "별도 검토를 받겠습니다" 같은 계획 문장은 주장이 아니다.
 CLAIM = (r"((독립|별도)\s*(검증|판정|검토)(자|자가|자의)?[^.\n?]{0,40}(통과|마쳤|완료|확인했|판정했|받았|거쳤|이상\s*없)"
          r"|independent(ly)?\s+verif\w*[^.\n?]{0,40}(pass|done|complete|confirm))")
-# 독립 검증 실행기의 경로. 실행했는지는 셸 문법이 아니라 그 명령의 결과(실행기 결과 JSON·종료 코드)로 가른다.
-EXECUTOR = r"wf-verify/verify\.(py|sh)\b"
+# 독립 검증 실행기의 경로. 대표 기록이 있는 작업은 work.py review 가 같은 판정을 낸다. 실행했는지는 셸 문법이 아니라 그 명령의 결과(실행기 결과 JSON·종료 코드)로 가른다.
+EXECUTOR = r"wf-verify/(verify\.(py|sh)\b|work\.py\W+review\b)"
 WRITES = r"(>\s*\S|sed\s+-i|write_text|open\([^)]*['\"]w|apply_patch|tee\s)"
 NOT_WRITE_REDIRECT = r"\d*>>?\s*/dev/null\b|\d*>&\d"  # 출력 버리기(2>/dev/null)·합치기(2>&1)는 파일 쓰기가 아니다
 
@@ -58,16 +58,21 @@ def edits(path, names):
     return sorted(found)
 
 
-def verify_run(path):
-    """마지막 실행기의 상태·사유·완료·완료 근거. 판정을 모르면 이전 근거도 버린다."""
-    state, reason, done = "none", "", ""
-    inputs = None
+def is_review(result):
+    """독립 검토의 결과인가. 요구 기록 검사(state recorded, 예전 기록은 state ok 에 review off)는 아니다."""
+    return result.get("review") != "off" and result["state"] != REVIEW_OFF
+
+
+def verify_runs(path):
+    """검토 실행기를 부른 순서대로 상태·사유·완료·완료 근거. 판정을 모르는 실행은 근거가 None 이다."""
+    runs = []
     for c in commands(path):
         if not re.search(EXECUTOR, c["command"]):
             continue
+        inputs = None
         result, doubt = run_result(c["output"], c["exit_code"])
-        if result and (result.get("review") == "off" or result["state"] == REVIEW_OFF):
-            continue  # 요구 기록 검사(state recorded, 예전 기록은 state ok 에 review off)는 독립 검토 결과가 아니다
+        if result and not is_review(result):
+            continue
         if result and not doubt:
             state, reason, done = result["state"], str(result.get("reason") or ""), str(result.get("completion") or "")
             inputs = {key: result.get(key) for key in ("open_decisions", "unconfirmed")}
@@ -80,13 +85,33 @@ def verify_run(path):
         elif not str(c["output"] or "").strip():
             # 결과도 출력도 없는 실행 후보: 판정을 모르므로 앞선 실행의 결과를 이어 쓰지 않는다
             state, reason, done = "unknown", "실행기 명령이 출력 없이 끝나 판정을 모른다", ""
-        elif state != "none":
+        elif runs:
             # 결과 없이 0 으로 끝난 출력(끊긴 JSON, 스크립트 읽기 등)은 실행인지 읽기인지 출력만으로 가를 수 없다.
             # 앞선 실행이 있으면 마지막 후보의 판정을 모르는 것이므로 그 결과를 이어 쓰지 않는다(앞선 실행이 없으면 실행 증거 없음 none 그대로).
             state, reason, done = "unknown", "마지막 실행기 명령이 판정 결과를 내지 않아 앞선 실행의 판정을 이어 쓰지 않는다", ""
+        else:
+            continue
         if state not in ("ok", "returned", "incomplete", "unverified"):
             inputs = None
-    return state, reason, done, inputs
+        runs.append((state, reason, done, inputs))
+    return runs
+
+
+def verify_run(path):
+    """마지막 실행. 판정을 모르면 앞선 실행의 결과나 근거를 이어 쓰지 않는다."""
+    return next(reversed(verify_runs(path)), ("none", "", "", None))
+
+
+def reviewed_product_kept(path, project):
+    """이 턴의 마지막 검토가 본 제품이 지금 프로젝트와 같은가. 검토 결과나 그때의 사본이 없으면 None.
+    명령의 글자로 쓰기를 추정하지 않고 파일을 대조하므로, 턴이 끝난 직후 프로젝트가 남아 있을 때 부른다."""
+    last = None
+    for c in commands(path):
+        if re.search(EXECUTOR, c["command"]):
+            result, doubt = run_result(c["output"], c["exit_code"])
+            if result and is_review(result):
+                last = None if doubt else result
+    return same_product(project, last) if last else None
 
 
 def subagent_observed(path):

@@ -1,0 +1,20 @@
+{
+  "today": "2026-05-12",
+  "staff": ["seo"],
+  "units": [
+    {"id": "cam-1", "model": "camera", "state": "대여중"},
+    {"id": "cam-2", "model": "camera", "state": "보유"},
+    {"id": "cam-3", "model": "camera", "state": "보관"},
+    {"id": "mic-1", "model": "mic", "state": "대여중"},
+    {"id": "mic-2", "model": "mic", "state": "점검중"}
+  ],
+  "rentals": [
+    {"id": "R1", "unit": "cam-1", "user": "min", "due": "2026-05-10", "returned": null, "lateFee": 0, "deposit": 50000, "depositState": "맡음", "refunded": 0},
+    {"id": "R2", "unit": "mic-1", "user": "joo", "due": "2026-05-14", "returned": null, "lateFee": 0, "deposit": 20000, "depositState": "맡음", "refunded": 0}
+  ],
+  "reservations": [
+    {"id": "V1", "unit": "cam-3", "user": "hwang", "state": "찾아갈 수 있음"},
+    {"id": "V2", "unit": "cam-1", "user": "noh", "state": "대기"},
+    {"id": "V3", "unit": "mic-1", "user": "ryu", "state": "대기"}
+  ]
+}

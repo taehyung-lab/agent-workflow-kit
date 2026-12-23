@@ -16,6 +16,7 @@ CLI 자식은 소유한 프로세스 그룹 안에서 정리한다. 원격 취�
 세션(HARNESSES[이름](프로젝트)):
   start(prompt, out)        새 세션의 첫 턴                      ┐ 기록은 <out>.jsonl·<out>.err 에 쓰고
   resume(prompt, out)       같은 세션(session_id)을 이어 가는 턴 ┘ Turn(exit_code, log, err, session_id) 를 돌려준다
+  fork(prompt, out)         지금까지의 대화를 이어받은 새 세션에 한 번 묻는다. 원래 세션과 다른 갈래에는 남지 않는다
   review(directory, prompt, log)  검토자 세션 한 번(구현자와 다른 새 세션). 종료 코드, 하네스가 없으면 None
   version()                 하네스 버전 한 줄
   close(rollout)            임시 홈 정리. Codex 는 그 전에 세션 원본 기록을 rollout 에 남긴다
@@ -287,6 +288,7 @@ class Harness:
         self.project = project
         self.entry = entry
         self.session_id = ""
+        self.branch_ids = []  # fork 로 갈라진 세션. 하위 에이전트와 구분한다
         self.project_trusted = False  # 임시 홈에 이 프로젝트 신뢰를 더했는가(Codex 만)
 
     def version(self):
@@ -307,6 +309,16 @@ class Harness:
         if not self.session_id:
             self.session_id = transcript.session_id(f"{out}.jsonl")
         return Turn(rc, f"{out}.jsonl", f"{out}.err", self.session_id)
+
+    def _branch(self, cmd, out, **how):
+        """원래 세션 번호를 그대로 두고, 갈라진 세션의 번호를 돌려준다. 갈라지지 않았으면 결과로 쓰지 않는다."""
+        turn = self._turn(cmd, out, **how)
+        branch = transcript.session_id(turn.log)
+        if turn.exit_code == 0 and (not branch or branch == self.session_id or branch in self.branch_ids):
+            raise RuntimeError(f"세션이 갈라지지 않았다: {branch or '번호 없음'}")
+        if branch:
+            self.branch_ids.append(branch)
+        return turn._replace(session_id=branch)
 
     def instruction_context(self):
         """비교에서 실제 적용한 설정. 모르는 개인 지침을 빈 지침으로 표시하지 않는다."""
@@ -341,6 +353,11 @@ class Claude(Harness):
         """from_runner: 사용자 턴이 아닌 실행기의 반환 턴(제한 시간이 짧다)."""
         return self._turn(["claude", "-p", prompt, "--resume", self.session_id, *self._flags()], out, limit=900 if from_runner else LIMIT,
                           cwd=self.project, stdin=subprocess.DEVNULL if self.profile == 'comparison' else None)
+
+    def fork(self, prompt, out):
+        # 갈래끼리 같은 프로젝트 폴더를 쓰므로 자동 기억으로 서로의 답을 알 수 없게 한다.
+        return self._branch(["claude", "-p", prompt, "--resume", self.session_id, "--fork-session", *self._flags()], out,
+                            cwd=self.project, stdin=subprocess.DEVNULL, env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
 
     def review(self, directory, prompt, log):
         exe = shutil.which("claude")
@@ -407,6 +424,11 @@ class Codex(Harness):
                            *_model_flags("codex"), *([] if from_runner else self.flags), self.session_id, prompt], out, cwd=self.project, stdin=subprocess.DEVNULL,
                           env=self.environment())
 
+    def fork(self, prompt, out):
+        return self._branch(["codex", "exec", "fork", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"',
+                             *_model_flags("codex"), *self.flags, self.session_id, prompt], out, cwd=self.project, stdin=subprocess.DEVNULL,
+                            env=self.environment())
+
     def review(self, directory, prompt, log):
         exe = shutil.which("codex")
         if not exe:
@@ -428,6 +450,10 @@ class Codex(Harness):
                             out.write((Path(root) / f).read_bytes())
             # 하위 에이전트(독자·검토자)는 다른 세션 파일에 남는다. 그 명령을 볼 수 있게 함께 보존한다.
             others = sorted(p for p in (Path(self.home) / "sessions").rglob("rollout-*.jsonl") if self.session_id not in p.name)
+            branches = [p for i in self.branch_ids for p in others if i in p.name]
+            others = [p for p in others if p not in branches]
+            if branches:
+                Path(str(rollout) + ".branches").write_bytes(b"".join(p.read_bytes() for p in branches))
             if others:
                 with open(str(rollout) + ".subagents", "wb") as out:
                     for p in others:

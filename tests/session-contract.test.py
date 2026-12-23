@@ -87,5 +87,83 @@ if os.environ.get('CODEX_HOME'):
                         self.assertFalse(Path(record['codex_home']).exists())
 
 
+    def test_forks_keep_the_first_answer_as_their_shared_start(self):
+        for name in ('claude', 'codex'):
+            with self.subTest(harness=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                project = root / 'project'
+                project.mkdir()
+                fake = root / name
+                fake.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+forked = 'fork' in args or '--fork-session' in args
+new = not {'lost', 'repeat', 'nameless', 'broken'} & set(args) and forked
+sid = 'first-id'
+if new:
+    with open(os.environ['COUNT']) as f: n = len(f.readlines())
+    with open(os.environ['COUNT'], 'a') as f: f.write('x\\n')
+    sid = f'fork-{n + 1}'
+if 'repeat' in args: sid = 'fork-1'
+print(json.dumps({} if {'nameless', 'broken'} & set(args) else {'session_id': sid, 'thread_id': sid}))
+if 'broken' in args: sys.exit(1)
+print(json.dumps({'args': args, 'memory_off': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), 'cwd': os.getcwd(),
+                  'home': os.environ.get('HOME'), 'codex_home': os.environ.get('CODEX_HOME'), 'parent': os.environ.get('CODEX_THREAD_ID')}))
+if os.environ.get('CODEX_HOME'):
+    p = Path(os.environ['CODEX_HOME']) / 'sessions'; p.mkdir(exist_ok=True)
+    (p / f'rollout-{sid}.jsonl').write_text(sid)
+''')
+                fake.chmod(0o755)
+                with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'], 'COUNT': str(root / 'count'), 'CODEX_THREAD_ID': 'parent-session'}):
+                    (root / 'count').touch()
+                    session = HARNESSES[name](project, profile='comparison')
+                    first = session.start('request', root / 'first')
+                    resumed = session.resume('again', root / 'again')
+                    forks = [session.fork(q, root / q) for q in ('one', 'two')]
+                    self.assertEqual([f.session_id for f in forks], ['fork-1', 'fork-2'])
+                    for fork in forks:
+                        args = json.loads(Path(fork.log).read_text().splitlines()[1])['args']
+                        self.assertIn('first-id', args)
+                        self.assertNotIn('fork-1', args)
+                        if name == 'claude':
+                            self.assertEqual(json.loads(Path(fork.log).read_text().splitlines()[1])['memory_off'], '1')
+                    # 대화를 잇는 인자와 질문을 빼면 모델·개인 설정·권한·턴 한도·환경이 첫 답과 같다
+                    def conditions(turn, *own):
+                        record = json.loads(Path(turn.log).read_text().splitlines()[1])
+                        record.pop('memory_off')
+                        args = record.pop('args')
+                        for part in own:
+                            at = next(i for i in range(len(args)) if args[i:i + len(part)] == part)
+                            del args[at:at + len(part)]
+                        return args, record
+                    if name == 'claude':
+                        same = conditions(first, ['request'])
+                        self.assertEqual(conditions(resumed, ['again'], ['--resume', 'first-id']), same)
+                        for q, fork in zip(('one', 'two'), forks):
+                            self.assertEqual(conditions(fork, [q], ['--resume', 'first-id'], ['--fork-session']), same)
+                        self.assertIn('--model', same[0])
+                    else:
+                        same = conditions(first, ['request'], ['--sandbox', 'workspace-write'], ['-C', str(project)])
+                        same[1]['cwd'] = str(project.resolve())  # 첫 답은 -C 로, 이어진 턴은 작업 폴더로 같은 프로젝트를 연다
+                        sandbox = ['-c', 'sandbox_mode="workspace-write"']
+                        self.assertEqual(conditions(resumed, ['again'], ['resume'], ['first-id'], sandbox), same)
+                        for q, fork in zip(('one', 'two'), forks):
+                            self.assertEqual(conditions(fork, [q], ['fork'], ['first-id'], sandbox), same)
+                        self.assertNotEqual(same[1]['home'], str(Path.home()))
+                        self.assertIn('-m', same[0])
+                    self.assertIsNone(same[1]['parent'])
+                    self.assertEqual(session.session_id, 'first-id')
+                    # 원래 세션, 앞선 갈래, 번호 없는 세션은 갈래로 쓰지 않는다. 실행 오류는 종료 코드로 남긴다
+                    for bad in ('lost', 'repeat', 'nameless'):
+                        with self.subTest(bad), self.assertRaises(RuntimeError):
+                            session.fork(bad, root / bad)
+                    self.assertEqual(session.fork('broken', root / 'broken').exit_code, 1)
+                    session.close(root / 'saved')
+                if name == 'codex':
+                    self.assertEqual((root / 'saved').read_text(), 'first-id')
+                    self.assertEqual((root / 'saved.branches').read_text(), 'fork-1fork-2')
+                    self.assertFalse((root / 'saved.subagents').exists())
+
+
 if __name__ == '__main__':
     unittest.main()
