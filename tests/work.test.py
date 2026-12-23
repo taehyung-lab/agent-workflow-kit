@@ -428,6 +428,20 @@ sys.exit(work.main())
   rc,r=self.runwork('record','--request',str(self.req),'--reply-to','R1','--reply-to','Q2','--plan',str(self.plan))
   self.assertEqual(rc,0,r)
 
+ def test_repeated_answer_must_name_its_question(self):
+  first=self.data['requirements'][0]
+  first.update(state='미정',expect='기존 인쇄명');self.assertEqual(self.record()[0],0)
+  self.req.write_text('추천대로 해주세요')
+  first.update(state='확정',source=[1,2]);self.assertEqual(self.record()[0],0)
+  second=dict(first,id='Q2',expect='발급일',source=[1],state='미정')
+  self.data['requirements'].append(second);self.plan.write_text(json.dumps(self.data))
+  self.assertEqual(self.runwork('record','--plan',str(self.plan))[0],0)
+  # 같은 문장은 다시 붙인 옛 답일 수도 있다. 어느 질문의 답인지 밝혀야 새 답으로 센다.
+  second.update(state='확정',source=[1,3])
+  rc,r=self.record();self.assertNotEqual(rc,0,r)
+  rc,r=self.runwork('record','--request',str(self.req),'--reply-to','Q2','--plan',str(self.plan))
+  self.assertEqual(rc,0,r)
+
  def test_old_reply_cannot_resolve_reopened_question(self):
   self.data['requirements'][0]['state']='미정';self.record()
   self.req.write_text('추천대로 해주세요')
