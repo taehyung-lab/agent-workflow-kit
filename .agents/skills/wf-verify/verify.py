@@ -967,16 +967,16 @@ def locked(directory):
 
 
 def continues(new, old):
-    """새 요청이 이전 요청을 그대로 두고 뒤에 사용자 답만 더했는가. 답은 새 줄이나 새 파일로 붙는다."""
-    def grown(a, b):
-        b = b.rstrip()
-        return a.startswith(b) and re.match(r"[ \t]*(\r?\n|$)", a[len(b):]) is not None
-    return len(new) >= len(old) and all(grown(a, b) for a, b in zip(new, old))
+    """이전 요청의 모든 줄이 새 요청에 남아 있는가. 답을 덧붙이거나 빠진 원문을 복구해도, 파일을 나누거나 합치거나 순서를 바로잡아도 이어진다."""
+    def lines(requests):
+        return {line.strip() for text in requests for line in text.splitlines() if line.strip()}
+    return lines(old) <= lines(new)
 
 
 class ReviewHistory:
     """한 작업 폴더의 반려된 문제와 마지막 검토 준비. locked 안에서 읽고 저장한다.
-    work: {"scope", "base", "requests"}. scope 는 작업 기록·지도·작업 폴더이고, 없으면 기준 커밋이 업무를 가른다.
+    work: {"scope", "base", "requests"}. scope 는 이력 폴더에서 본 작업 기록·지도·작업 폴더의 위치라 어느 저장소에서 실행해도 같다.
+    두 검토의 위치를 모두 알면 위치가, 한쪽이라도 모르면 기준 커밋이 업무를 가른다.
     같은 작업에서 한쪽 요청이 다른 쪽을 이어 가면 같은 업무다. 작업 기록에 대상 저장소를 더해도 이어진다."""
 
     def __init__(self, directory):
@@ -988,7 +988,8 @@ class ReviewHistory:
 
     @staticmethod
     def same_work(a, b):
-        same_place = a["scope"] == b["scope"] and (a["scope"] is not None or a["base"] == b["base"])
+        place = "base" if None in (a["scope"], b["scope"]) else "scope"
+        same_place = a[place] == b[place]
         return same_place and (continues(a["requests"], b["requests"]) or continues(b["requests"], a["requests"]))
 
     def open_findings(self, work):
@@ -1129,18 +1130,19 @@ def prepare_review(args, record_path=None):
             inputs.read(Path(__file__).resolve().with_name('SKILL.md'), 'review-rules')
     # 대표 기록은 자체 요구만 쓴다. 직접 검토는 해당 작업의 이전 표를 우선한다.
     local_table = None
-    scope = definition_rel
+    definition = Path(root, definition_rel).resolve() if definition_rel else None
+    directory = definition.parent / "verify" if definition else Path(root, "work", "review")
+    place = definition
     if record_requirements is None:
         local_table = review_table(root, folder, inputs)
-        if folder and not definition_rel:
-            scope = str(folder)
+        place = place or folder
     else:
         inputs.snapshot['absent'] = [str(p) for p in task_tables(work)]
         if any(p.exists() for p in task_tables(work)):
             raise ValueError('작업에 이전 요구 표가 남아 있다. 원문과 결정을 계획으로 옮긴 뒤 표를 보관한다')
+    scope = os.path.relpath(place, Path(directory).resolve()) if place else None
     # 요청과 기준 커밋이 같아도 작업 폴더가 다르면 별도 회차다.
     attempt = hashlib.sha256(json.dumps([requests, base_key, scope], ensure_ascii=False).encode()).hexdigest()[:16]
-    directory = Path(root, definition_rel).parent / "verify" if definition_rel else Path(root, "work", "review")
     legacy = directory / "state.json"
     state_file = legacy if definition_rel else directory / attempt / "state.json"
     previous = state_file if state_file.exists() else legacy

@@ -242,6 +242,57 @@ class WorkTest(unittest.TestCase):
    self.req.write_text(other); review=self.prepare_direct()
    self.assertEqual(self.carried(review),[]); self.assertEqual(self.pass_all(review)['completion'],'verified')
 
+ def prepare_files(self,*files):
+  asked=[a for f in files for a in ('--request',str(f))]
+  r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare',*asked,'--output',str(self.req)],cwd=self.repo,capture_output=True,text=True,check=True)
+  return json.loads(r.stdout)
+
+ def test_restoring_a_missing_request_keeps_the_defect(self):
+  words={'a':'저장을 고쳐 주세요','b':'취소도 유지해 주세요','c':'네 진행해 주세요'}
+  for n,(before,after) in enumerate(((['a','c'],['a','b','c']),(['b','c'],['a','b','c']),(['a','c'],['a+b+c']),(['a+c'],['a+b+c']),(['c','a'],['a','c']))):
+   with self.subTest(before=before,after=after):
+    def files(names):
+     made=[]
+     for name in names:
+      f=self.root/f'{n}-{name}.txt'; f.write_text('\n'.join(f'{words[w]} {n}' for w in name.split('+'))+'\n'); made.append(f)
+     return made
+    self.send_back(self.prepare_files(*files(before)))
+    self.assertEqual(len(self.carried(self.prepare_files(*files(after)))),1)
+
+ def test_record_keeps_the_defect_from_any_repository(self):
+  web=self.root/'web'; subprocess.run(['git','clone','-q',str(self.repo),str(web)],check=True)
+  self.data['targets'].append({'name':'web','path':str(web),'base':self.data['targets'][0]['base']})
+  self.work=self.repo/'work'/'x'; self.work.parent.mkdir()
+  self.record(); self.runwork('check'); self.runwork('review')
+  answer=self.root/'answer.txt'; answer.write_text(json.dumps({'verdict':'RETURN','conditions':[{'id':'V1','result':'미충족','evidence':'저장이 두 번 된다'}]}))
+  self.runwork('review','--answer',str(answer)); self.repo=web
+  rc,again=self.runwork('review'); self.assertEqual(rc,0,again)
+  self.assertEqual(again['round'],2); self.assertIn('P1',self.required)
+
+ def test_work_folder_separates_the_same_words(self):
+  folders=[self.repo/'work'/n for n in 'xy']
+  for f in folders: f.mkdir(parents=True); (f/'q.txt').write_text('리뷰해 주세요\n')
+  self.send_back(self.prepare_files(folders[0]/'q.txt'))
+  self.assertEqual(self.carried(self.prepare_files(folders[1]/'q.txt')),[])
+  self.assertEqual(len(self.carried(self.prepare_files(folders[0]/'q.txt'))),1)
+
+ def test_moving_the_request_into_a_work_folder_keeps_the_defect(self):
+  self.send_back(self.prepare_direct()); folder=self.repo/'work'/'x'; folder.mkdir(parents=True)
+  (folder/'q.txt').write_text(self.req.read_text())
+  self.assertEqual(len(self.carried(self.prepare_files(folder/'q.txt'))),1)
+
+ def test_answer_on_an_older_product_cannot_settle_the_defect(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct()
+  (self.repo/'app.txt').write_text('changed during review'); self.pass_all(review)
+  self.req.write_text(self.req.read_text()+'다시 봐 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_answer_from_an_edited_copy_cannot_settle_the_defect(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct()
+  (Path(review['target_dir'])/'app.txt').write_text('edited'); self.pass_all(review)
+  self.req.write_text(self.req.read_text()+'다시 봐 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
  def test_same_words_on_a_later_commit_are_other_work(self):
   self.req.write_text('리뷰해 주세요'); self.send_back(self.prepare_direct())
   self.git('commit','--allow-empty','-qm','다른 업무')
