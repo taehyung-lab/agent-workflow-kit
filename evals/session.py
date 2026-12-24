@@ -334,7 +334,37 @@ class Harness:
         pass
 
 
-def _claude_home():
+def _home_access(cli, project):
+    """비교 세션이 실제 홈에서 열 수 있는 자리 {경로: 'read'·'write'}. 프로그램이 있는 폴더(PATH)와 프로젝트뿐이고, 나머지는 막는다.
+    PATH 의 폴더를 막으면 그 안의 명령이 다음 폴더로 넘어가지 않고 실패한다(Claude Code 가 앞에 두는 삭제 안전장치 rm).
+    임시 홈만으로는 모델이 /Users/*/.agents/USER.md 처럼 실제 경로를 찾아 여는 것을 막지 못한다."""
+    home = Path.home().resolve()
+    programs = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    programs += [Path(os.path.realpath(found)).parent.parent for name in (cli, "node") if (found := shutil.which(name))]
+    personal = [home / name for name in (".agents", ".claude", ".codex")]
+    access = {}
+    for place in map(lambda p: p.resolve(), programs):
+        if home in place.parents and place.is_dir() and not any(place == p or place in p.parents for p in personal):
+            access[str(place)] = "read"
+    place = Path(project).resolve()
+    if home in place.parents:
+        access[str(place)] = "write"
+    return str(home), access
+
+
+def outside_real_home(cmd, project):
+    """macOS 에서 명령을 실제 홈에 닿지 못하게 실행한다. 로그인 키체인만 이어 준다. 다른 운영체제에서는 임시 홈만 적용된다."""
+    if sys.platform != "darwin":
+        return cmd
+    home, access = _home_access(cmd[0], project)
+    path = lambda p: "(subpath " + json.dumps(p, ensure_ascii=False) + ")"
+    rules = ["(version 1)", "(allow default)", f"(deny file-read-data file-write* {path(home)})",
+             f"(allow file-read-data file-write* {path(home + '/Library/Keychains')})"]
+    rules += [f"(allow file-read-data{' file-write*' if mode == 'write' else ''} {path(p)})" for p, mode in access.items()]
+    return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules), *cmd]
+
+
+def claude_home():
     """비교용 임시 홈. 개인 지침(~/.agents·~/.claude)은 없고 로그인만 이어진다. 인증 정보는 복사하지 않고 원래 자리를 가리킨다."""
     home = Path(tempfile.mkdtemp())
     for rel in ("Library/Keychains",) if sys.platform == "darwin" else (".claude/.credentials.json",):
@@ -346,17 +376,18 @@ def _claude_home():
 
 
 class Claude(Harness):
-    """Claude Code. 평소에는 사용자 홈(~/.claude)을 그대로 쓰고(전역 지침·플러그인·훅이 함께 돈다), 비교에서는 세션마다 임시 홈을 쓰고 계정에 연결된 메일·일정 도구를 끊는다."""
+    """Claude Code. 평소에는 사용자 홈(~/.claude)을 그대로 쓰고(전역 지침·플러그인·훅이 함께 돈다), 비교에서는 세션마다 임시 홈을 쓰고 실제 홈과 계정에 연결된 메일·일정 도구를 끊는다."""
     name = "claude"
     FLAGS = ["--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--max-turns", "30"]
 
     def __init__(self, project=None, entry=None, profile="personal"):
         super().__init__(project, entry, profile)
-        self.home = _claude_home() if project is not None and profile == "comparison" else None
+        self.home = claude_home() if project is not None and profile == "comparison" else None
 
     def _turn(self, cmd, out, limit=LIMIT, **how):
         if self.home:
             how["env"] = {**how.get("env", {}), "HOME": self.home}
+            cmd = outside_real_home(cmd, self.project)
         return super()._turn(cmd, out, limit, **how)
 
     def _flags(self):
@@ -389,9 +420,10 @@ class Claude(Harness):
             shutil.rmtree(self.home, ignore_errors=True)  # 링크는 끊기만 하고 가리키는 폴더는 지우지 않는다
 
 
-def _codex_home(entry=None, isolated=False):
+def _codex_home(entry=None, isolated=None):
     """Codex 는 전역 지침을 CODEX_HOME 에서 읽는다. 실제 설정(인증·config·AGENTS.md)만 복사한 임시 홈을 쓴다(사용자 전역 설정은 건드리지 않는다).
-    entry 를 주면 임시 홈의 AGENTS.md 를 사용자의 것 대신 그 글로 쓴다."""
+    entry 를 주면 임시 홈의 AGENTS.md 를 사용자의 것 대신 그 글로 쓴다.
+    isolated: 비교할 프로젝트. 개인 도구 설정을 빼고, 명령이 실제 홈을 읽지 못하는 권한을 쓴다."""
     home = tempfile.mkdtemp()
     for f in ("auth.json", "config.toml") + (() if entry or isolated else ("AGENTS.md",)):
         src = Path.home() / ".codex" / f
@@ -399,8 +431,12 @@ def _codex_home(entry=None, isolated=False):
             shutil.copy(src, home)
     if isolated:
         config = Path(home) / 'config.toml'
-        if config.is_file():
-            config.write_text(re.split(r'^\[', config.read_text(), maxsplit=1, flags=re.M)[0])
+        kept = re.split(r'^\[', config.read_text(), maxsplit=1, flags=re.M)[0] if config.is_file() else ''
+        kept = re.sub(r'^\s*(sandbox_mode|default_permissions)\s*=.*\n?', '', kept, flags=re.M)  # sandbox_mode 가 있으면 권한 설정이 적용되지 않는다
+        real, access = _home_access("codex", isolated)
+        rules = [f'{json.dumps(p, ensure_ascii=False)} = "{mode}"' for p, mode in {real: "deny", **access}.items()]
+        config.write_text("\n".join([kept.rstrip(), 'default_permissions = "comparison"', '[permissions.comparison]', 'extends = ":workspace"',
+                                     '[permissions.comparison.filesystem]', *rules, '']))
     if entry:
         (Path(home) / "AGENTS.md").write_text(entry + "\n", encoding="utf-8")
     return home
@@ -409,13 +445,17 @@ def _codex_home(entry=None, isolated=False):
 class Codex(Harness):
     """Codex. 임시 홈을 세션이 끝날 때(close)까지 두어 같은 세션을 이어 간다."""
     name = "codex"
+    sandbox = ["-c", 'sandbox_mode="workspace-write"']
 
     def __init__(self, project=None, entry=None, profile="personal"):
         super().__init__(project, entry, profile)
         self.home, self.flags = None, []  # 사용자 턴에만 주는 옵션(네트워크·훅 신뢰). 고정 모델은 턴마다 따로 넣는다
         if project is None:
             return
-        self.home = _codex_home(entry, isolated=profile == "comparison")
+        self.home = _codex_home(entry, isolated=project if profile == "comparison" else None)
+        # 비교에서는 임시 홈의 권한 설정이 쓰기 범위까지 정한다. sandbox_mode 를 함께 주면 Codex 가 그 설정을 무시한다.
+        if profile == "comparison":
+            self.sandbox = []
         # EVALS_CODEX_NETWORK=1 이면 작업 공간에 네트워크를 허용한다(세션 안에서 다른 세션을 띄우는 후보를 시험할 때).
         if self.profile == "personal" and os.environ.get("EVALS_CODEX_NETWORK") == "1":
             self.flags += ["-c", "sandbox_workspace_write.network_access=true"]
@@ -439,17 +479,17 @@ class Codex(Harness):
         return {"CODEX_HOME": self.home, **({"HOME": self.home} if self.profile == "comparison" else {})}
 
     def start(self, prompt, out):
-        return self._turn(["codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", *_model_flags("codex"), *self.flags, "-C", str(self.project), prompt],
+        return self._turn(["codex", "exec", "--json", "--skip-git-repo-check", *self.sandbox, *_model_flags("codex"), *self.flags, "-C", str(self.project), prompt],
                           out, env=self.environment(), stdin=subprocess.DEVNULL)
 
     def resume(self, prompt, out, from_runner=False):
         """from_runner: 사용자 턴이 아닌 실행기의 반환 턴(네트워크·훅 신뢰 옵션은 주지 않는다)."""
-        return self._turn(["codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"',
+        return self._turn(["codex", "exec", "resume", "--json", "--skip-git-repo-check", *self.sandbox,
                            *_model_flags("codex"), *([] if from_runner else self.flags), self.session_id, prompt], out, cwd=self.project, stdin=subprocess.DEVNULL,
                           env=self.environment())
 
     def fork(self, prompt, out):
-        return self._branch(["codex", "exec", "fork", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"',
+        return self._branch(["codex", "exec", "fork", "--json", "--skip-git-repo-check", *self.sandbox,
                              *_model_flags("codex"), *self.flags, self.session_id, prompt], out, cwd=self.project, stdin=subprocess.DEVNULL,
                             env=self.environment())
 
