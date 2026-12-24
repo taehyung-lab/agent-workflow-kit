@@ -104,7 +104,7 @@ if os.environ.get('CODEX_HOME'):
                 (home / 'Library/Keychains').mkdir(parents=True)
                 (home / 'Library/Keychains/login').write_text('keep')
                 fake = tools / name
-                fake.write_text('#!/bin/sh\necho made >> made.txt\necho \'{"session_id":"one","thread_id":"one"}\'\n'
+                fake.write_text('#!/bin/sh\n[ "${0##*/}" = claude ] && echo made >> made.txt\necho \'{"session_id":"one","thread_id":"one"}\'\n'
                                 'cat ~/.agents/USER.md ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.claude/skills/mine/SKILL.md\n'
                                 'if [ "$LOOK" = 1 ]; then cat "$REAL"/.agents/USER.md "$REAL"/.claude/CLAUDE.md; ls "$REAL"; touch "$REAL"/written; echo "login $(cat ~/Library/Keychains/login)"; fi\necho "home $HOME"\nexit 0\n')
                 fake.chmod(0o755)
@@ -115,7 +115,7 @@ if os.environ.get('CODEX_HOME'):
                     turns = [session.start('request', root / 'first'), session.resume('again', root / 'again')]
                     homes = {Path(t.log).read_text().rsplit('home ', 1)[1].strip() for t in turns}
                     session.close(root / 'rollout')
-                    if name == 'claude':  # 가짜 Codex 는 권한 설정을 거치지 않는다
+                    if name == 'claude':  # 가짜 Codex 는 권한 설정을 거치지 않고 프로젝트를 -C 로만 받아, 쓰면 검사를 돌린 폴더에 남는다
                         self.assertEqual((project / 'made.txt').read_text(), 'made\n' * 2)
                     self.assertFalse((home / 'written').exists())  # 실제 홈에 쓰지도 못한다
                     for turn in turns:
