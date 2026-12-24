@@ -21,7 +21,7 @@ Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.10.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v6.11.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 bash "$kit/install.sh" --global
 ```
 

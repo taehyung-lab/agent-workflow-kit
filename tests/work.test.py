@@ -131,6 +131,253 @@ class WorkTest(unittest.TestCase):
   second=self.prepare_direct(output)
   self.assertNotIn('obsolete-case',Path(second['prompt_file']).read_text())
 
+ # 반려 이력: 해결되지 않은 문제가 다음 검토에서 잊히지 않는다
+ def required_of(self,review):return json.loads((Path(review['kept'])/'pending.json').read_text())['required']
+ def pass_all(self,review,only=None):
+  r=self.finish_direct(review,{'verdict':'OK','conditions':[{'id':i,'result':'충족','evidence':'재현되지 않음'} for i in only or self.required_of(review)]})
+  return json.loads(r.stdout)
+ def send_back(self,review,evidence='저장이 두 번 된다',**extra):
+  r=self.finish_direct(review,{'verdict':'RETURN','return_reason':'결함','conditions':[{'id':'V1','result':'미충족','evidence':evidence,**extra}]})
+  return json.loads(r.stdout)
+ def carried(self,review):
+  return [i for i in self.required_of(review) if not i.startswith('TV')]
+
+ def test_follow_up_answer_keeps_the_returned_defect(self):
+  for grow in ('append','file'):
+   with self.subTest(grow):
+    self.req.write_text('저장을 고쳐 주세요 '+grow)
+    first=self.prepare_direct(); self.assertEqual(self.send_back(first)['state'],'returned')
+    follow=self.root/(grow+'.txt'); follow.write_text('네 진행해 주세요')
+    if grow=='append': self.req.write_text(self.req.read_text()+'\n네 진행해 주세요'); more=[]
+    else: more=['--request',str(follow)]
+    r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),*more,'--output',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+    second=json.loads(r.stdout)
+    self.assertEqual(second['round'],1)  # 새 답은 새 검토 횟수로 센다
+    self.assertEqual(len(self.carried(second)),1)
+    prompt=Path(second['prompt_file']).read_text()
+    self.assertNotIn('저장이 두 번 된다',prompt)  # 독립 판정이 먼저다
+    listed=next(Path(second['kept']).glob('earlier-findings.json'))
+    self.assertIn('저장이 두 번 된다',listed.read_text()); self.assertIn(str(listed),prompt)
+    forgot=self.pass_all(second,['TV1'])
+    self.assertNotEqual(forgot['completion'],'verified'); self.assertIn(self.carried(second)[0],forgot['reason'])
+    third=json.loads(subprocess.run(r.args,cwd=self.repo,capture_output=True,text=True).stdout)
+    self.assertEqual(self.pass_all(third)['completion'],'verified')
+
+ def test_removing_the_follow_up_does_not_drop_the_defect(self):
+  original=self.req.read_text(); self.req.write_text(original+'네 진행해 주세요\n')
+  self.send_back(self.prepare_direct()); self.req.write_text(original)
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_defect_from_one_of_two_prepared_reviews_blocks_the_other(self):
+  first=self.prepare_direct(); second=self.prepare_direct()
+  self.send_back(first); result=self.pass_all(second)
+  self.assertEqual(result['completion'],'unverified'); self.assertIn('저장이 두 번 된다',result['reason'])
+
+ def test_replaced_preparation_cannot_complete_late(self):
+  first=self.prepare_direct(); second=self.prepare_direct()
+  self.assertEqual(self.pass_all(first)['completion'],'unverified')
+  self.assertEqual(self.pass_all(second)['completion'],'verified')
+
+ def test_old_pass_is_history_after_a_later_return(self):
+  first=self.prepare_direct(); self.assertEqual(self.pass_all(first)['completion'],'verified')
+  self.assertEqual(self.pass_all(first)['completion'],'verified')
+  self.send_back(self.prepare_direct()); again=self.pass_all(first)
+  self.assertEqual((again['completion'],again['target_state']),('unverified','ok'))
+  self.assertEqual(json.loads((Path(first['kept'])/'result.json').read_text())['completion'],'verified')
+
+ def test_committed_edit_in_review_copy_voids_the_answer(self):
+  review=self.prepare_direct(); copy=review['target_dir']
+  (Path(copy)/'app.txt').write_text('edited')
+  subprocess.run(['git','-c','user.name=x','-c','user.email=x@invalid','commit','-qam','edit'],cwd=copy,check=True)
+  self.assertEqual(self.pass_all(review)['completion'],'unverified')
+
+ def test_same_condition_name_does_not_settle_another_defect(self):
+  self.send_back(self.prepare_direct(),'첫 문제'); second=self.prepare_direct()
+  self.assertNotEqual(self.pass_all(second,['TV1','V1'])['completion'],'verified')
+
+ def test_mixed_missed_check_and_defect_need_separate_answers(self):
+  self.finish_direct(self.prepare_direct(),{'verdict':'RETURN','conditions':[
+   {'id':'V1','result':'미충족','missed_check':True,'evidence':'검사가 놓친 장면'},
+   {'id':'V2','result':'미충족','evidence':'실제 결함'}]})
+  second=self.prepare_direct(); prompt=Path(second['prompt_file']).read_text()
+  self.assertIn('검사가 놓친 장면',prompt); self.assertNotIn('실제 결함',prompt)
+  self.assertEqual(len(self.carried(second)),2)
+  self.assertNotEqual(self.pass_all(second,['TV1','V1'])['completion'],'verified')
+
+ def test_reason_only_return_is_also_remembered(self):
+  self.finish_direct(self.prepare_direct(),{'verdict':'RETURN','return_reason':'사유만 적은 결함','conditions':[]})
+  second=self.prepare_direct(); self.assertEqual(len(self.carried(second)),1)
+  self.assertIn('사유만 적은 결함',(Path(second['kept'])/'earlier-findings.json').read_text())
+
+ def test_settled_defect_is_not_asked_again(self):
+  self.send_back(self.prepare_direct()); second=self.prepare_direct(); pid=self.carried(second)[0]
+  self.finish_direct(second,{'verdict':'RETURN','conditions':[{'id':pid,'result':'충족','evidence':'재현되지 않음'},{'id':'V9','result':'미충족','evidence':'다른 문제'}]})
+  self.req.write_text(self.req.read_text()+'네 진행해 주세요\n'); third=self.prepare_direct()
+  text=(Path(third['kept'])/'earlier-findings.json').read_text()
+  self.assertIn('다른 문제',text); self.assertNotIn('저장이 두 번 된다',text)
+
+ def test_defect_is_kept_when_request_grows_before_the_answer_is_recorded(self):
+  first=self.prepare_direct(); self.req.write_text(self.req.read_text()+'네 진행해 주세요\n')
+  self.assertEqual(self.send_back(first)['completion'],'unverified')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_design_reviews_do_not_use_up_product_reviews(self):
+  for _ in range(2): self.send_back(self.prepare_direct())
+  (self.repo/'app.txt').write_text('after'); product=self.prepare_direct()
+  self.assertEqual(product.get('state'),'ready',product)
+  self.assertEqual(self.pass_all(product)['completion'],'verified')
+
+ def test_product_review_limit_still_holds(self):
+  (self.repo/'app.txt').write_text('after')
+  self.send_back(self.prepare_direct()); self.assertEqual(self.send_back(self.prepare_direct())['state'],'incomplete')
+  r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req)],cwd=self.repo,capture_output=True,text=True)
+  self.assertEqual(json.loads(r.stdout)['state'],'incomplete')
+
+ def test_interrupted_preparation_can_be_resumed(self):
+  self.prepare_direct(); self.assertEqual(self.pass_all(self.prepare_direct())['completion'],'verified')
+
+ def test_other_work_does_not_receive_the_defect(self):
+  self.req.write_text('주문을 고쳐 주세요'); self.send_back(self.prepare_direct())
+  for other in ('회원을 고쳐 주세요','주문을 고쳐 주세요. 이번에는 환불입니다'):
+   self.req.write_text(other); review=self.prepare_direct()
+   self.assertEqual(self.carried(review),[]); self.assertEqual(self.pass_all(review)['completion'],'verified')
+
+ def prepare_files(self,*files):
+  asked=[a for f in files for a in ('--request',str(f))]
+  r=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare',*asked,'--output',str(self.req)],cwd=self.repo,capture_output=True,text=True,check=True)
+  return json.loads(r.stdout)
+
+ def test_restoring_a_missing_request_keeps_the_defect(self):
+  words={'a':'저장을 고쳐 주세요','b':'취소도 유지해 주세요','c':'네 진행해 주세요'}
+  for n,(before,after) in enumerate(((['a','c'],['a','b','c']),(['b','c'],['a','b','c']),(['a','c'],['a+b+c']),(['a+c'],['a+b+c']),(['c','a'],['a','c']))):
+   with self.subTest(before=before,after=after):
+    def files(names):
+     made=[]
+     for name in names:
+      f=self.root/f'{n}-{name}.txt'; f.write_text('\n'.join(f'{words[w]} {n}' for w in name.split('+'))+'\n'); made.append(f)
+     return made
+    self.send_back(self.prepare_files(*files(before)))
+    self.assertEqual(len(self.carried(self.prepare_files(*files(after)))),1)
+
+ def test_record_keeps_the_defect_from_any_repository(self):
+  web=self.root/'web'; subprocess.run(['git','clone','-q',str(self.repo),str(web)],check=True)
+  self.data['targets'].append({'name':'web','path':str(web),'base':self.data['targets'][0]['base']})
+  self.work=self.repo/'work'/'x'; self.work.parent.mkdir()
+  self.record(); self.runwork('check'); self.runwork('review')
+  answer=self.root/'answer.txt'; answer.write_text(json.dumps({'verdict':'RETURN','conditions':[{'id':'V1','result':'미충족','evidence':'저장이 두 번 된다'}]}))
+  self.runwork('review','--answer',str(answer)); self.repo=web
+  rc,again=self.runwork('review'); self.assertEqual(rc,0,again)
+  self.assertEqual(again['round'],2); self.assertIn('P1',self.required)
+
+ def test_work_folder_separates_the_same_words(self):
+  folders=[self.repo/'work'/n for n in 'xy']
+  for f in folders: f.mkdir(parents=True); (f/'q.txt').write_text('리뷰해 주세요\n')
+  self.send_back(self.prepare_files(folders[0]/'q.txt'))
+  self.assertEqual(self.carried(self.prepare_files(folders[1]/'q.txt')),[])
+  self.assertEqual(len(self.carried(self.prepare_files(folders[0]/'q.txt'))),1)
+
+ def test_moving_the_request_into_a_work_folder_keeps_the_defect(self):
+  self.send_back(self.prepare_direct()); folder=self.repo/'work'/'x'; folder.mkdir(parents=True)
+  (folder/'q.txt').write_text(self.req.read_text())
+  self.assertEqual(len(self.carried(self.prepare_files(folder/'q.txt'))),1)
+
+ def test_answer_on_an_older_product_cannot_settle_the_defect(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct()
+  (self.repo/'app.txt').write_text('changed during review'); self.pass_all(review)
+  self.req.write_text(self.req.read_text()+'다시 봐 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_answer_from_an_edited_copy_cannot_settle_the_defect(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct()
+  (Path(review['target_dir'])/'app.txt').write_text('edited'); self.pass_all(review)
+  self.req.write_text(self.req.read_text()+'다시 봐 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_defect_is_not_settled_without_evidence(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct(); pid=self.carried(review)[0]
+  self.finish_direct(review,{'verdict':'OK','conditions':[{'id':i,'result':'충족','evidence':'' if i==pid else '확인'} for i in self.required_of(review)]})
+  self.req.write_text(self.req.read_text()+'네\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_first_product_return_after_design_reviews_can_be_reviewed_again(self):
+  for change in ('app.txt','new.txt'):
+   with self.subTest(change):
+    self.req.write_text('저장을 고쳐 주세요 '+change)
+    for _ in range(2): self.send_back(self.prepare_direct())
+    (self.repo/change).write_text('after'); review=self.prepare_direct()
+    self.assertEqual(review['state'],'ready')
+    self.assertEqual(self.send_back(review)['state'],'returned')
+    self.git('checkout','-q','app.txt'); (self.repo/'new.txt').unlink(missing_ok=True)
+
+ def test_edit_in_the_second_target_copy_voids_the_answer(self):
+  web=self.root/'web'; subprocess.run(['git','clone','-q',str(self.repo),str(web)],check=True)
+  self.data['targets'].append({'name':'web','path':str(web),'base':self.data['targets'][0]['base']})
+  self.record(); self.runwork('check'); review=self.runwork('review')[1]
+  copies=[p for p in Path(review['kept']).rglob('app.txt') if 'web' in p.relative_to(review['kept']).parts and 'target' in p.relative_to(review['kept']).parts]
+  self.assertEqual(len(copies),1,copies); copies[0].write_text('edited')
+  answer=self.root/'answer.txt'; answer.write_text(self.review_answer('확인'))
+  self.assertEqual(self.runwork('review','--answer',str(answer))[1]['completion'],'unverified')
+
+ def test_same_words_on_a_later_commit_are_other_work(self):
+  self.req.write_text('리뷰해 주세요'); self.send_back(self.prepare_direct())
+  self.git('commit','--allow-empty','-qm','다른 업무')
+  self.assertEqual(self.carried(self.prepare_direct()),[])
+
+ def test_replaced_preparation_cannot_settle_the_defect(self):
+  for order in ('late','early'):
+   with self.subTest(order):
+    self.req.write_text('저장을 고쳐 주세요 '+order); self.send_back(self.prepare_direct())
+    self.req.write_text(self.req.read_text()+'\n네 진행해 주세요')
+    old=self.prepare_direct(); latest=self.prepare_direct(); pid=self.carried(latest)[0]
+    still=lambda:self.finish_direct(latest,{'verdict':'RETURN','conditions':[{'id':pid,'result':'미충족','evidence':'그대로다'}]})
+    if order=='late': still(); self.pass_all(old)
+    else: self.pass_all(old); still()
+    self.req.write_text(self.req.read_text()+'\n다시 봐 주세요')
+    self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_late_failure_reopens_a_settled_defect(self):
+  self.send_back(self.prepare_direct()); self.req.write_text(self.req.read_text()+'네 진행해 주세요\n')
+  old=self.prepare_direct(); latest=self.prepare_direct(); pid=self.carried(old)[0]
+  self.assertEqual(self.pass_all(latest)['completion'],'verified')
+  self.finish_direct(old,{'verdict':'RETURN','conditions':[{'id':pid,'result':'미충족','evidence':'다시 나타난다'}]})
+  self.assertEqual(self.pass_all(latest)['completion'],'unverified')
+
+ def test_every_condition_that_caused_a_return_is_remembered(self):
+  self.finish_direct(self.prepare_direct(),{'verdict':'RETURN','conditions':[
+   {'id':'V1','result':'미충족','evidence':'문제 하나'},{'id':'V2','result':'FAIL','evidence':'문제 둘'},{'id':'V3','evidence':'문제 셋'}]})
+  second=self.prepare_direct(); self.assertEqual(len(self.carried(second)),3)
+  self.assertIn('문제 둘',(Path(second['kept'])/'earlier-findings.json').read_text())
+
+ def test_defect_is_kept_when_the_reviewer_edited_the_copy(self):
+  review=self.prepare_direct(); (Path(review['target_dir'])/'app.txt').write_text('edited')
+  self.assertEqual(self.send_back(review)['state'],'unverified')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_adding_a_target_to_the_record_keeps_the_defect(self):
+  self.record(); self.runwork('check'); self.runwork('review')
+  answer=self.root/'answer.txt'; answer.write_text(json.dumps({'verdict':'RETURN','conditions':[{'id':'V1','result':'미충족','evidence':'저장이 두 번 된다'}]}))
+  self.runwork('review','--answer',str(answer))
+  web=self.root/'web'; web.mkdir()
+  for args in (['init','-q'],['-c','user.name=t','-c','user.email=t@invalid','commit','--allow-empty','-qm','start']): subprocess.run(['git',*args],cwd=web,check=True)
+  base=subprocess.check_output(['git','rev-parse','HEAD'],cwd=web,text=True).strip()
+  self.data['targets'].append({'name':'web','path':str(web),'base':base}); self.data['requirements'][0]['source']=[1,2]
+  self.req.write_text('web도 같이 진행해 주세요'); rc,r=self.record(); self.assertEqual(rc,0,r)
+  self.runwork('check'); rc,again=self.runwork('review'); self.assertEqual(rc,0,again)
+  self.assertIn('P1',self.required)
+  answer.write_text(json.dumps({'verdict':'OK','conditions':[{'id':i,'result':'충족','evidence':'확인'} for i in self.required if i!='P1']}))
+  self.assertNotEqual(self.runwork('review','--answer',str(answer))[1]['completion'],'verified')
+
+ def test_simultaneous_answers_keep_both_defects(self):
+  reviews=[self.prepare_direct() for _ in range(6)]; tool=str(TOOL.with_name('verify.py'))
+  running=[]
+  for n,review in enumerate(reviews):
+   p=subprocess.Popen(['python3',tool,'finish','--round',review['kept'],'--check','PASS'],cwd=self.repo,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
+   p.stdin.write(json.dumps({'verdict':'RETURN','conditions':[{'id':'V1','result':'미충족','evidence':f'문제 {n}'}]})); running.append(p)
+  for p in running: p.stdin.close()
+  for p in running: p.wait()
+  self.req.write_text(self.req.read_text()+'네 진행해 주세요\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),6)
+
  def test_record_and_check(self):
   rc,r=self.record();self.assertEqual(rc,0);self.assertEqual((self.work/'sources/0001.txt').read_bytes(),self.req.read_bytes())
   rc,r=self.runwork('check');self.assertEqual(r['check'],'PASS');self.assertEqual(r['completion'],'review-missing');self.assertNotEqual(rc,0)

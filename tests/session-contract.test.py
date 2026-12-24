@@ -57,14 +57,14 @@ class SessionContract(unittest.TestCase):
 from pathlib import Path
 print(json.dumps({'session_id':'shared-id', 'thread_id':'shared-id'}))
 print(json.dumps({'args':sys.argv[1:],'parent':os.environ.get('CODEX_THREAD_ID'),
-                  'home':os.environ.get('HOME'),'codex_home':os.environ.get('CODEX_HOME')}))
+                  'home':os.environ.get('HOME'),'codex_home':os.environ.get('CODEX_HOME'),'plugins':os.environ.get('CLAUDE_CODE_PLUGIN_DIRS')}))
 if os.environ.get('CODEX_HOME'):
     p=Path(os.environ['CODEX_HOME'])/'sessions';p.mkdir(exist_ok=True)
     (p/'rollout-shared-id.jsonl').write_text('raw rollout')
 ''')
                 fake.chmod(0o755)
                 with patch.dict(os.environ, {'PATH':str(root)+os.pathsep+os.environ['PATH'],
-                                             'CODEX_THREAD_ID':'parent-session'}):
+                                             'CODEX_THREAD_ID':'parent-session', 'CLAUDE_CODE_PLUGIN_DIRS':'/personal/plugin'}):
                     session = HARNESSES[name](project, profile='comparison')
                     try:
                         first = session.start('first request', root / 'first')
@@ -75,17 +75,49 @@ if os.environ.get('CODEX_HOME'):
                         self.assertIn('shared-id', record['args'])
                         self.assertIsNone(record['parent'])
                         self.assertTrue(Path(second.err).exists())
+                        self.assertNotEqual(record['home'], str(Path.home()))
                         if name == 'claude':
                             self.assertIn('project', record['args'])
                             self.assertIn('80', record['args'])
-                        else:
-                            self.assertNotEqual(record['home'], str(Path.home()))
+                            self.assertIn('--strict-mcp-config', record['args'])
+                            self.assertIsNone(record['plugins'])
                     finally:
                         session.close(root / 'saved-rollout.jsonl')
                     if name == 'codex':
                         self.assertEqual((root / 'saved-rollout.jsonl').read_text(), 'raw rollout')
                         self.assertFalse(Path(record['codex_home']).exists())
 
+
+    def test_comparison_cannot_reach_personal_instructions(self):
+        marker = '개인 기준 표식'
+        for name in ('claude', 'codex'):
+            with self.subTest(harness=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                home, project = root / 'home', root / 'project'
+                project.mkdir()
+                for rel in ('.agents/USER.md', '.claude/CLAUDE.md', '.codex/AGENTS.md', '.claude/skills/mine/SKILL.md'):
+                    (home / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (home / rel).write_text(marker)
+                (home / 'Library/Keychains').mkdir(parents=True)
+                (home / 'Library/Keychains/login').write_text('keep')
+                fake = root / name
+                fake.write_text('#!/bin/sh\necho \'{"session_id":"one","thread_id":"one"}\'\n'
+                                'cat ~/.agents/USER.md ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.claude/skills/mine/SKILL.md\necho "home $HOME"\nexit 0\n')
+                fake.chmod(0o755)
+                with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'], 'HOME': str(home), 'COUNT': str(root / 'count'),
+                                             'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'CODEX_HOME': str(home / '.codex')}):
+                    session = HARNESSES[name](project, profile='comparison')
+                    turns = [session.start('request', root / 'first'), session.resume('again', root / 'again')]
+                    homes = {Path(t.log).read_text().rsplit('home ', 1)[1].strip() for t in turns}
+                    session.close(root / 'rollout')
+                    for turn in turns:
+                        self.assertNotIn(marker, Path(turn.log).read_text())
+                    self.assertEqual(len(homes), 1)  # 이어 가는 턴도 같은 홈을 쓴다
+                    self.assertFalse(Path(homes.pop()).exists())
+                    self.assertEqual((home / 'Library/Keychains/login').read_text(), 'keep')
+                    if name == 'claude':  # 평소 세션은 사용자의 홈을 그대로 쓴다
+                        personal = HARNESSES[name](project)
+                        self.assertIn(marker, Path(personal.start('request', root / 'personal').log).read_text())
 
     def test_forks_keep_the_first_answer_as_their_shared_start(self):
         for name in ('claude', 'codex'):

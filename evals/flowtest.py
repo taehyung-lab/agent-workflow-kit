@@ -127,7 +127,7 @@ exit 0
     check("회차 기록은 지도 옆 verify/ 에 남는다", json.loads((proj / "work/login/verify/state.json").read_text())["rounds"][0]["state"] == "returned")
     (proj / "ui.txt").write_text("button=로그인하기\nbutton_en=Login\n")  # 교정
     (proj / "extra.txt").write_text("새 파일\n"); (proj / "README.md").unlink()
-    rc, out, prompt = verify(mp, [OK])
+    rc, out, prompt = verify(mp, [{**OK, "conditions": [*OK["conditions"], {"id": "P1", "result": "충족", "evidence": "해소: 버튼 글자가 로그인하기로 나온다"}]}])
     check("교정 뒤 2회차: 새 버전을 다시 판정해 ok. 직접 검사 결과를 받지 않았으면 전체 완료는 가정하지 않는다(unverified, 종료 6)",
           rc == 6 and out.get("state") == "ok" and out.get("round") == 2 and out.get("completion") == "unverified" and out.get("direct_check") is None)
     check("2회차 diff 에 교정 내용·새 파일·지운 파일이 보인다", "button=로그인하기" in prompt and "extra.txt" in prompt and "README.md" in prompt)

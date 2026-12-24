@@ -175,6 +175,7 @@ esac
 FAKE
 chmod +x "$vf/bin/claude"
 OKV='"설명.\n{\"verdict\": \"OK\", \"conditions\": [{\"id\": \"C1\", \"result\": \"충족\", \"evidence\": \"python3 x 실행 결과 1\"}, {\"id\": \"TV1\", \"result\": \"충족\", \"evidence\": \"대상 기준·현재 버전·검사 대조\"}], \"out_of_scope\": []}"'
+OKV_AGAIN='"설명.\n{\"verdict\": \"OK\", \"conditions\": [{\"id\": \"C1\", \"result\": \"충족\", \"evidence\": \"python3 x 실행 결과 1\"}, {\"id\": \"TV1\", \"result\": \"충족\", \"evidence\": \"대상 기준·현재 버전·검사 대조\"}, {\"id\": \"P1\", \"result\": \"충족\", \"evidence\": \"해소: 출력이 나온다\"}], \"out_of_scope\": []}"'
 RETV='"{\"verdict\": \"RETURN\", \"conditions\": [{\"id\": \"C1\", \"result\": \"미충족\", \"evidence\": \"출력 없음\"}], \"return_reason\": \"C1 미충족\"}"'
 vrun() {  # vrun <이름> <판정 줄...>: 가짜 검증자가 차례로 낼 답을 받아 weight-disposable 을 승인 턴 포함·EVALS_VERIFY=1 로 돈다
   d="$vf/$1"; shift; mkdir -p "$d"; : > "$d/verdicts"; for v in "$@"; do printf '%s\n' "$v" >> "$d/verdicts"; done
@@ -198,7 +199,7 @@ python3 -I "$here/report.py" "$vf/ok/r" | awk 'NR==2{exit !($(NF-5)==1 && $(NF-4
   && ok "검증: 검증자는 사용자 원문·작업 시작부터의 변경을 받고 구현자의 답(계획·자기평가)은 받지 않음" || ng "검증 입력 독립성"
 [ -d "$(ls -d "$vf"/ok/r/*.rounds | head -1)" ] && ! ls "$vf"/ok/r/*.files/work >/dev/null 2>&1 \
   && ok "검증: 회차 증거는 결과 폴더로 옮기고 프로젝트 결과물에 남기지 않음" || ng "검증 회차 증거 위치"
-vrun again "$RETV" "$OKV"
+vrun again "$RETV" "$OKV_AGAIN"
 [ "$(mget verifier)" = ok ] && [ "$(mget verify_rounds)" = 2 ] && [ "$(grep -c '' "$vf/again/impl")" = 3 ] && grep -q 'made-by-impl.txt' "$vf/again/vprompt.2" \
   && [ "$(grep -c turn "$vf/again/vprompt.2")" -gt "$(grep -c turn "$vf/again/vprompt.1")" ] \
   && ok "검증: RETURN → 구현자 교정 턴 → 새 버전을 다시 판정" || ng "검증 재검증: $(mget verifier) rounds=$(mget verify_rounds)"
