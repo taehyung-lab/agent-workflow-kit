@@ -104,7 +104,7 @@ if os.environ.get('CODEX_HOME'):
                 fake = root / name
                 fake.write_text('#!/bin/sh\necho \'{"session_id":"one","thread_id":"one"}\'\n'
                                 'cat ~/.agents/USER.md ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.claude/skills/mine/SKILL.md\n'
-                                'if [ "$LOOK" = 1 ]; then cat "$REAL"/.agents/USER.md "$REAL"/.claude/CLAUDE.md; ls "$REAL"; fi\necho "home $HOME"\nexit 0\n')
+                                'if [ "$LOOK" = 1 ]; then cat "$REAL"/.agents/USER.md "$REAL"/.claude/CLAUDE.md; ls "$REAL"; touch "$REAL"/written; echo "login $(cat ~/Library/Keychains/login)"; fi\necho "home $HOME"\nexit 0\n')
                 fake.chmod(0o755)
                 with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'], 'HOME': str(home), 'COUNT': str(root / 'count'),
                                              'REAL': str(home), 'LOOK': str(int(name == 'claude' and sys.platform == 'darwin')),
@@ -113,7 +113,10 @@ if os.environ.get('CODEX_HOME'):
                     turns = [session.start('request', root / 'first'), session.resume('again', root / 'again')]
                     homes = {Path(t.log).read_text().rsplit('home ', 1)[1].strip() for t in turns}
                     session.close(root / 'rollout')
+                    self.assertFalse((home / 'written').exists())  # 실제 홈에 쓰지도 못한다
                     for turn in turns:
+                        if name == 'claude' and sys.platform == 'darwin':
+                            self.assertIn('login keep', Path(turn.log).read_text())  # 로그인은 세션 안에서 이어진다
                         self.assertNotIn(marker, Path(turn.log).read_text())
                         self.assertNotIn('Library', Path(turn.log).read_text())  # 실제 홈의 목록도 보이지 않는다
                     self.assertEqual(len(homes), 1)  # 이어 가는 턴도 같은 홈을 쓴다
@@ -132,20 +135,20 @@ if os.environ.get('CODEX_HOME'):
                 (home / rel).parent.mkdir(parents=True)
                 (home / rel).write_text('개인 기준 표식')
             fake = root / 'claude'
-            fake.write_text('#!/bin/sh\ncat ~/.agents/USER.md "$CLAUDE_CONFIG_DIR"/CLAUDE.md\necho "config=$CLAUDE_CONFIG_DIR."\n[ "$LOOK" = 1 ] && cat "$REAL"/.agents/USER.md\n'
+            fake.write_text('#!/bin/sh\ncat ~/.agents/USER.md "$CLAUDE_CONFIG_DIR"/CLAUDE.md\necho "config=$CLAUDE_CONFIG_DIR.$CLAUDE_CODE_PLUGIN_DIRS."\n[ "$LOOK" = 1 ] && cat "$REAL"/.agents/USER.md\n'
                             'echo "{\\"type\\":\\"result\\",\\"session_id\\":\\"$HOME\\",\\"result\\":\\"ok\\"}"\n')
             fake.chmod(0o755)
             code = ("import sys; from pathlib import Path; sys.path[:0] = sys.argv[1:2]; import compare; u = compare.ClaudeUser(Path(sys.argv[2]))\n"
                     "homes = {u.turn('q', Path(sys.argv[2]) / n)['session'] for n in 'ab'}; u.close(); print(len(homes), Path(homes.pop()).exists())")
             preview = str(Path(__file__).resolve().parents[1] / 'evals/result-preview')
             env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'], 'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(home / '.claude'),
-                   'REAL': str(home), 'LOOK': str(int(sys.platform == 'darwin'))}
+                   'CLAUDE_CODE_PLUGIN_DIRS': '/personal/plugin', 'REAL': str(home), 'LOOK': str(int(sys.platform == 'darwin'))}
             out = subprocess.run([sys.executable, '-B', '-c', code, preview, str(project)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(out.stdout.strip(), '1 False', out.stderr)
             for name in 'ab':
                 log = (project / (name + '.jsonl')).read_text()
                 self.assertNotIn('개인 기준 표식', log)
-                self.assertIn('config=.', log)
+                self.assertIn('config=..', log)
 
     def test_comparison_codex_blocks_the_real_home_by_its_own_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
