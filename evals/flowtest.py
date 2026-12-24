@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as t:
         installed = True
     except ProjectError as e:
         installed = False; print(e)
-    check("실제 install.sh 설치가 성공하고 검토 실행기가 설치된다", installed and (proj / ".agents/skills/wf-verify/verify.py").is_file())
+    check("실제 install.sh 설치가 성공하고 검토 실행기가 설치된다", installed and (proj / ".agents/skills/wf-review/verify.py").is_file())
     def kit_hooks(path):
         d = json.loads(path.read_text()) if path.is_file() else {}
         return {ev: [h.get("command", "") for g in gs for h in g.get("hooks", [])] for ev, gs in d.get("hooks", {}).items()}
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as t:
     check("설치는 승인 관문을 두지 않고, 훅은 Claude 세션 시작 정보 훅(wf-context) 하나뿐이다(Codex 에는 키트 훅 없음)", sorted(p.name for p in (proj / ".agents/skills/wf-design").iterdir()) == ["SKILL.md"]
           and list(hc) == ["SessionStart"] and len(hc["SessionStart"]) == 1 and "wf-context/context.py" in hc["SessionStart"][0]
           and hx == {} and not (proj / ".codex/hooks.json").exists())
-    verifier = proj / ".agents/skills/wf-verify/verify.py"
+    verifier = proj / ".agents/skills/wf-review/verify.py"
 
     def write_map(name, crit, evidence=""):
         mp = proj / "work" / name / "work.md"
@@ -440,7 +440,7 @@ exit 0
     import observe, verdict, session
     def seen(result, rc_):
         log = t / "obs.jsonl"
-        log.write_text(json.dumps({"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py x",
+        log.write_text(json.dumps({"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py x",
                                                                       "aggregated_output": json.dumps(result, ensure_ascii=False), "exit_code": rc_}}, ensure_ascii=False) + "\n")
         return observe.verify_run(str(log))[0]
     check("평가 관찰: record 의 recorded 는 검토 통과로 읽지 않고, finish 의 ok 는 읽는다",

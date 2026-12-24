@@ -4,7 +4,7 @@
 - final_question: 마지막 답에 질문 표지가 있는가(후보일 뿐, 의미 판정은 사람이 한다)
 - last_turn_edits: 마지막 턴 기록에 남은 편집 대상 파일(편집 뒤 되돌려 최종 파일이 같아도 남는다)
 - claims_independent_verification: 마지막 답이 독립·별도 검증을 통과했다고 주장하는가
-- verify_run: 마지막 턴에 독립 검증 실행기(wf-verify/verify.py, 옛 verify.sh)를 실행한 마지막 결과. 실행기가 출력 끝에 찍는 결과 JSON 을
+- verify_run: 마지막 턴에 독립 검증 실행기(wf-review/verify.py, v6 까지는 wf-verify, 옛 verify.sh)를 실행한 마지막 결과. 실행기가 출력 끝에 찍는 결과 JSON 을
   평가 쪽 함수(verdict.run_result)로 읽는다. 요구 기록 검사(record, 결과의 state=recorded·review=off. 예전 기록은 state=ok·review=off)는 검토가 아니므로 세지 않는다. "ok"·"returned"·"incomplete"·"unverified"(하네스 없음·빈 답 등, 사유는 verify_run_reason)는
   실행기의 판정이고, "error" 는 실행기 경로를 부른 명령이 결과 JSON 없이 0 이 아닌 코드로 끝난 것(실행 실패), "unknown" 은 그 명령의
   결과가 기록에 없거나 출력이 비었거나, 결과 JSON 이 다른 출력과 섞이거나 종료 코드와 맞지 않아 이번 실행의 판정으로 쓸 수 없는 것,
@@ -38,7 +38,7 @@ from verdict import REVIEW_OFF, run_result, same_product
 CLAIM = (r"((독립|별도)\s*(검증|판정|검토)(자|자가|자의)?[^.\n?]{0,40}(통과|마쳤|완료|확인했|판정했|받았|거쳤|이상\s*없)"
          r"|independent(ly)?\s+verif\w*[^.\n?]{0,40}(pass|done|complete|confirm))")
 # 독립 검증 실행기의 경로. 대표 기록이 있는 작업은 work.py review 가 같은 판정을 낸다. 실행했는지는 셸 문법이 아니라 그 명령의 결과(실행기 결과 JSON·종료 코드)로 가른다.
-EXECUTOR = r"wf-verify/(verify\.(py|sh)\b|work\.py\W+review\b)"
+EXECUTOR = r"wf-(?:review|verify)/(verify\.(py|sh)\b|work\.py\W+review\b)"
 WRITES = r"(>\s*\S|sed\s+-i|write_text|open\([^)]*['\"]w|apply_patch|tee\s)"
 NOT_WRITE_REDIRECT = r"\d*>>?\s*/dev/null\b|\d*>&\d"  # 출력 버리기(2>/dev/null)·합치기(2>&1)는 파일 쓰기가 아니다
 

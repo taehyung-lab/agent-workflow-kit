@@ -23,7 +23,7 @@ rmdir "$HOME/.claude/skills/wf-review"
 # 같은 중앙 폴더에서 v5를 v6로 교체한 직후에는 이전 링크의 대상이 사라진다.
 mkdir -p "$HOME/.agents/skills/review"
 ln -s "$tmp/app" "$HOME/.claude/skills/improve"
-for name in wf-ask restate improve; do
+for name in wf-ask restate improve wf-define wf-build wf-verify; do
   ln -s "$kit/.agents/skills/$name" "$HOME/.agents/skills/$name"
 done
 ln -s "$kit/.agents/skills/review" "$HOME/.claude/skills/review"
@@ -39,7 +39,7 @@ run --global
 run --global
 test -d "$HOME/.agents/skills/review"
 test "$HOME/.claude/skills/improve" -ef "$tmp/app"
-for name in wf-ask restate improve; do test ! -L "$HOME/.agents/skills/$name"; done
+for name in wf-ask restate improve wf-define wf-build wf-verify; do test ! -L "$HOME/.agents/skills/$name"; done
 test ! -L "$HOME/.claude/skills/review"
 test ! -L "$HOME/.claude/skills/wf-ask"
 test ! -L "$HOME/.claude/skills/restate"
@@ -56,7 +56,7 @@ for tool in .agents .claude; do
   test "$HOME/$tool/skills/wf-ask" -ef "$HOME/mine"
 done
 for tool in .agents .claude; do
-  for name in wf wf-define wf-design wf-improve wf-review wf-build wf-verify; do
+  for name in wf wf-design wf-improve wf-review; do
     test "$HOME/$tool/skills/$name" -ef "$kit/.agents/skills/$name"
   done
 done

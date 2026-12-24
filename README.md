@@ -48,28 +48,12 @@ $wf 예매 목록을 엑셀로 내려받게 해줘. 현재 검색 조건을 유�
 
 | 스킬 | 이럴 때 쓰세요 | 받는 결과 |
 | --- | --- | --- |
-| [`wf`](.agents/skills/wf/SKILL.md) | 기능을 만들거나 문제를 고쳐 달라고 맡길 때 | 동의한 범위의 구현과 확인 결과 |
-| [`wf-define`](.agents/skills/wf-define/SKILL.md) | 무엇을 어디까지 바꿀지 아직 분명하지 않을 때 | 적용 범위, 정할 것, 성공 조건 |
-| [`wf-improve`](.agents/skills/wf-improve/SKILL.md) | 같은 문제가 반복되거나 구조가 불편한 이유를 알고 싶을 때 | 원인과 근거. 개선을 요청하면 추천까지 |
+| [`wf`](.agents/skills/wf/SKILL.md) | 기능을 만들거나 문제를 고쳐 달라고 맡길 때, 원하는 것을 정리할 때 | 직접 써 본 결과. 정리만 맡기면 정할 것 |
 | [`wf-design`](.agents/skills/wf-design/SKILL.md) | 방법이 여러 가지이거나 지금 구조를 유지할지 고민될 때 | 같은 사례로 비교한 추천안과 이유 |
-| [`wf-review`](.agents/skills/wf-review/SKILL.md) | 이미 작성한 변경에 문제가 없는지 보고 싶을 때 | 재현 조건이 있는 결함과 빠진 검사 |
+| [`wf-improve`](.agents/skills/wf-improve/SKILL.md) | 구현을 마친 결과에서 더 나아질 점을 찾고 싶을 때 | 써 보고 찾은 사용자·시나리오·구조·코드의 개선 후보 |
+| [`wf-review`](.agents/skills/wf-review/SKILL.md) | 이미 작성한 변경이 틀리지 않았는지 보고 싶을 때 | 재현 방법이 있는 결함과 빠진 검사 |
 
-`wf-define`·`wf-improve`·`wf-design`·`wf-review`는 제품 코드를 고치지 않고 결과를 알려 준 뒤 멈춥니다.
-
-직접 부를 필요가 없는 역할도 둘 있습니다. [`wf-build`](.agents/skills/wf-build/SKILL.md)는 동의한 범위를 구현하고, [`wf-verify`](.agents/skills/wf-verify/SKILL.md)는 그 결과를 처음 요청과 대조해 끝났는지 판단합니다.
-
-```mermaid
-flowchart LR
-  A[요청] --> D["wf-define<br/>어디까지?"]
-  D -.-> I["wf-improve<br/>왜?"]
-  I -.-> S["wf-design<br/>어떻게?"]
-  D --> G{동의}
-  S --> G
-  G --> B["wf-build<br/>만들기"]
-  B --> V["wf-verify<br/>정말 됐나?"]
-```
-
-`wf`가 이 흐름을 잇습니다. 점선으로 이어진 단계는 필요할 때만 거칩니다. 문구 하나를 바꾸는 일처럼 결과가 이미 정해진 수정은 바로 처리합니다.
+`wf-design`·`wf-improve`·`wf-review`는 제품 코드를 고치지 않고 결과를 알려 준 뒤 멈춥니다. 언제 묻고 언제 끝나는지는 스킬을 부르지 않아도 적용되는 [작업 기준](AGENTS.md) 한 장이 정합니다.
 
 ## 일하는 원칙
 

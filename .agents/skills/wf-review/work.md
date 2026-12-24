@@ -1,17 +1,17 @@
 # 작업 도구
 
-설치된 `wf-verify/work.py`를 사용한다. 중앙 키트로 작업하면 중앙의 이 파일을 사용하되 작업 폴더는 대상 저장소나 홈에 둔다. 다음 명령의 W는 현재 검사·검토할 작업의 대표 폴더다. 전체 로드맵의 후속 작업은 이 계획의 미확정 요구와 구별하고 같은 원문 출처를 이어 쓴다. 이 폴더의 완료는 해당 요구의 완료이며, 전체 목표의 남은 작업은 별도로 대조한다.
+설치된 `wf-review/work.py`를 사용한다. 중앙 키트로 작업하면 중앙의 이 파일을 사용하되 작업 폴더는 대상 저장소나 홈에 둔다. 다음 명령의 W는 현재 검사·검토할 작업의 대표 폴더다. 전체 로드맵의 후속 작업은 이 계획의 미확정 요구와 구별하고 같은 원문 출처를 이어 쓴다. 이 폴더의 완료는 해당 요구의 완료이며, 전체 목표의 남은 작업은 별도로 대조한다.
 
 ```text
-python3 .agents/skills/wf-verify/work.py record W --request request.txt --plan plan.json
-python3 .agents/skills/wf-verify/work.py record W --request answer.txt --plan revised-plan.json
-python3 .agents/skills/wf-verify/work.py record W --evidence before-failure.txt --evidence observed-result.txt
-python3 .agents/skills/wf-verify/work.py check W
-python3 .agents/skills/wf-verify/work.py review W
-python3 .agents/skills/wf-verify/work.py review W --answer review-answer.txt
+python3 .agents/skills/wf-review/work.py record W --request request.txt --plan plan.json
+python3 .agents/skills/wf-review/work.py record W --request answer.txt --plan revised-plan.json
+python3 .agents/skills/wf-review/work.py record W --evidence before-failure.txt --evidence observed-result.txt
+python3 .agents/skills/wf-review/work.py check W
+python3 .agents/skills/wf-review/work.py review W
+python3 .agents/skills/wf-review/work.py review W --answer review-answer.txt
 ```
 
-`record`로 원문만 먼저 남길 수 있다. 최초 요청은 작업 전체에 남는다. 검사할 때는 현재 계획만 보고 모든 후속 발화가 요구의 `source`나 `unchanged`에 연결됐는지 확인한다. 요구에 영향이 없는 질문은 계획에 `"unchanged": {"3":"현재 수량을 묻는 질문으로 판매 기준 유지"}`처럼 원문 번호와 이유를 남길 수 있다. 기존 계획의 재제출만으로 새 원문이 처리되지는 않는다. 선택한 설계와 적용 범위는 해당 요구에 `design`으로 남기고 승인한 원문 번호를 출처에 포함한다. [사용자 결정의 근거](../wf-define/record.md)는 같은 요구에 둔다.
+`record`로 원문만 먼저 남길 수 있다. 최초 요청은 작업 전체에 남는다. 검사할 때는 현재 계획만 보고 모든 후속 발화가 요구의 `source`나 `unchanged`에 연결됐는지 확인한다. 요구에 영향이 없는 질문은 계획에 `"unchanged": {"3":"현재 수량을 묻는 질문으로 판매 기준 유지"}`처럼 원문 번호와 이유를 남길 수 있다. 기존 계획의 재제출만으로 새 원문이 처리되지는 않는다. 선택한 설계와 적용 범위는 해당 요구에 `design`으로 남기고 승인한 원문 번호를 출처에 포함한다. [사용자 결정의 근거](record.md)는 같은 요구에 둔다.
 
 `record`는 계획만 교체할 수 있다. source는 원문 번호(1부터), base는 시작 커밋이며 상태는 확정·미정·미확인이다. 미정 요구는 다음 계획에서 삭제할 수 없다. 해소할 때는 선택이 생긴 뒤 받은 새 원문을 연결한다. 이전 답도 출처에 보존하되 답으로 정한 결과의 answer_turn은 새 답을 가리킨다. 같은 문장으로 다시 답했다면 `--reply-to Q1`으로 현재 질문을 지정한다. 지정한 경우 해당 질문에만 유효하며 한 답이 여러 선택을 정하면 질문마다 옵션을 반복한다. 답의 의미는 원문 대조와 독립 검토로 확인한다. 철회한 범위도 기대 결과에 남긴다. 검사 명령은 프로젝트 규칙과 요구에서 정한다.
 
@@ -44,9 +44,9 @@ python3 .agents/skills/wf-verify/work.py review W --answer review-answer.txt
 잘못 미정으로 분류한 결과는 사용자에게 다시 묻는 대신 기존 독립 검토로 정정한다. 현재 미정은 도구가 만든 resolution-context.md에 있다. 제안 계획에는 해당 계약이 정한 기대값을 적는다.
 
 ```text
-python3 .agents/skills/wf-verify/verify.py prepare --request W/sources/0001.txt --output revised-plan.json --conditions W/resolution-context.md
-python3 .agents/skills/wf-verify/verify.py finish --round KEPT --check PASS < independent-answer.txt
-python3 .agents/skills/wf-verify/work.py record W --plan revised-plan.json --resolution-review KEPT
+python3 .agents/skills/wf-review/verify.py prepare --request W/sources/0001.txt --output revised-plan.json --conditions W/resolution-context.md
+python3 .agents/skills/wf-review/verify.py finish --round KEPT --check PASS < independent-answer.txt
+python3 .agents/skills/wf-review/work.py record W --plan revised-plan.json --resolution-review KEPT
 ```
 
 새 사용자 원문이 있다면 먼저 record로 보존한다. 현재 원문을 모두 --request로 전달하고, prepare가 만든 prompt_file을 부모 맥락 없는 독립 검토자에게 그대로 넘긴다. 검토자는 제안 계획의 결과가 이미 원문·계약으로 정해졌는지 해당 문장을 인용해 판단한다. 미정이 남으면 사용자에게 묻는다. 도구는 통과한 회차가 현재 원문·현재 미정·같은 제안 계획을 실제로 대조했는지 확인하고, 바뀐 근거의 옛 통과는 사용하지 않는다.

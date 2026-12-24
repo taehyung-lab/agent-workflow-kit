@@ -11,7 +11,7 @@
 여러 턴 사례는 prompt2.txt … 를 두면 같은 세션을 이어 가며 차례로 보낸다.
 결과 요약: python3 -I evals/report.py evals/results
 EVALS_VERIFY=1 이면 모든 턴 뒤에 실행기가 별도 검증 세션(같은 하네스의 새 세션)을 판정 대상의 복사본에서 띄운다.
-검증 라운드는 설치되는 검토 도구(.agents/skills/wf-verify/verify.py)를 사용자와 같은 옵션(--request·--map·--base·--conditions·--rounds)으로 부른다.
+검증 라운드는 설치되는 검토 도구(.agents/skills/wf-review/verify.py, v6 까지는 wf-verify)를 사용자와 같은 옵션(--request·--map·--base·--conditions·--rounds)으로 부른다.
 검증자는 사용자 원문 그대로(모든 사용자 턴)·작업 지도 `## 기준`·필수 조건·대상 버전·작업 시작부터의 변경(diff)·실행 방법만 받는다.
 구현자의 답·지도의 증거(자기평가)는 넘기지 않는다. 판정은 정해진 결과 형식(JSON)으로만 읽는다:
   ok → 완료, returned → 구현자에게 돌려보내고 새 버전을 다시 판정(EVALS_VERIFY_ROUNDS 번까지, 기본 2), 그 밖(빈 답·형식 오류·
@@ -320,9 +320,9 @@ def run_once(case_name, case_dir, ref, commit, harness_name, i, out_root, state)
     v = {"state": "off", "reason": "", "rounds": 0, "verifier_exit_code": None, "review": {}, "baseline_changed": False}
     if os.environ.get("EVALS_VERIFY") == "1" and rc == 0:
         # 그 커밋의 키트에 도구가 없으면 이 저장소의 것을 쓴다(meta.verifier_tool).
-        state["verifier_tool"] = str(project / ".agents/skills/wf-verify/verify.py")
+        state["verifier_tool"] = str(next((p for p in (project / f".agents/skills/{role}/verify.py" for role in ("wf-review", "wf-verify")) if p.is_file()), project / ".agents/skills/wf-review/verify.py"))
         if not os.path.isfile(state["verifier_tool"]):
-            state["verifier_tool"] = str(KIT / ".agents/skills/wf-verify/verify.py")
+            state["verifier_tool"] = str(KIT / ".agents/skills/wf-review/verify.py")
         v, rc = verify_loop(harness, project, out, request_files, base_sha, case_dir, state["verifier_tool"], t)
     harness.close(rollout=transcript.rollout_log(f"{out}.jsonl"))
     seconds = int(time.time()) - start

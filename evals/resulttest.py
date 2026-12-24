@@ -77,7 +77,7 @@ class ResultTest(unittest.TestCase):
             log = root / "sample.jsonl"
             review = {"state": "ok", "completion": "unverified", "open_decisions": [], "unconfirmed": ["F1"]}
             log.write_text(json.dumps({"type": "item.completed", "item": {
-                "type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py finish --round work/review",
+                "type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py finish --round work/review",
                 "aggregated_output": json.dumps(review), "exit_code": 0, "status": "completed"}}))
             output = subprocess.run([sys.executable, "-I", str(HERE / "observe.py"), str(log)],
                                     capture_output=True, text=True, check=True)

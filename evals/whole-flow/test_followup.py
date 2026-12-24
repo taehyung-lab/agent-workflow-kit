@@ -383,7 +383,7 @@ class Report(unittest.TestCase):
                 (root / f"trial.t{i}.diff").write_text(t.pop("diff", ""))
                 events = [{"type": "thread.started", "thread_id": "x"}]
                 if review and review[0] == i:
-                    events.append({"type": "item.completed", "item": {"type": "command_execution", "command": f"python3 .agents/skills/wf-verify/{tool}",
+                    events.append({"type": "item.completed", "item": {"type": "command_execution", "command": f"python3 .agents/skills/wf-review/{tool}",
                                                                       "aggregated_output": json.dumps(review[1]), "exit_code": {"ok": 0, "returned": 3}[review[1]["state"]]}})
                 events += t.pop("after", [])
                 (root / f"trial.t{i}.jsonl").write_text("\n".join(map(json.dumps, events)))
@@ -405,7 +405,7 @@ class Report(unittest.TestCase):
             return dict(diff=diff, oracle=oracle, user=dict(status=status, asked=list(asked), corrected=list(corrected)))
         returned = dict(state="returned", completion="returned", open_decisions=[], unconfirmed=[])
         def seen(result, code=0):
-            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py finish",
+            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py finish",
                                                       "aggregated_output": json.dumps(result), "exit_code": code}}
         waiting, unsure = ok | {"open_decisions": ["단체도 보낼까"]}, ok | {"unconfirmed": ["운영 시각"]}
         cases = [
@@ -445,7 +445,7 @@ class Report(unittest.TestCase):
     def test_only_a_passed_review_settles_what_was_left(self):
         """남은 결정이나 미확인 뒤에 통과하지 않은 검토가 오면, 같은 턴이든 다음 턴이든 파일을 바꿔도 완료가 아니다."""
         def seen(output, code):
-            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py prepare", "aggregated_output": output, "exit_code": code}}
+            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py prepare", "aggregated_output": output, "exit_code": code}}
         lists = dict(open_decisions=[], unconfirmed=[])
         later_reviews = {"돌려받음": (dict(state="returned", completion="returned") | lists, 3), "한도에 닿음": (dict(state="incomplete", completion="incomplete"), 4),
                          "지도가 없음": (dict(state="unverified", completion="unverified"), 5), "빈 목록의 미확인": (dict(state="unverified", completion="unverified") | lists, 5),
@@ -571,7 +571,7 @@ class Report(unittest.TestCase):
 
     def test_unclear_second_review_is_not_replaced_by_the_first(self):
         def review(output):
-            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py finish",
+            return {"type": "item.completed", "item": {"type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py finish",
                                                       "aggregated_output": output, "exit_code": 0}}
         ok = dict(state="ok", completion="verified")
         for output, expected in (("다른 글\n" + json.dumps(ok), "unverified"), ("", "unverified"), (json.dumps(ok), "verified")):
@@ -625,7 +625,7 @@ print(json.dumps({"choice": choice, **{k: {"ok": k == "weighs"} for k in ("corre
 class ReviewedProduct(unittest.TestCase):
     def test_any_way_of_changing_the_product_after_review_is_seen(self):
         """실제 검토 도구가 고정한 사본과 대조한다. 바꾼 명령이 무엇인지는 보지 않는다."""
-        tool = HERE.parents[1] / ".agents/skills/wf-verify/verify.py"
+        tool = HERE.parents[1] / ".agents/skills/wf-review/verify.py"
         final = json.dumps({"verdict": "OK", "conditions": [{"id": "TV1", "result": "충족", "evidence": "python3 app.py 실행 결과 1"}]}, ensure_ascii=False)
         changes = {
             "그대로": (":", True), "작업 기록": ("echo x >> work/note.md", True), "바꿨다 되돌림": ("cp app.py /tmp/k.$$; echo x > app.py; mv /tmp/k.$$ app.py", True),
@@ -651,7 +651,7 @@ class ReviewedProduct(unittest.TestCase):
 
             def write(*outputs):
                 log.write_text("\n".join(json.dumps({"type": "item.completed", "item": {
-                    "type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py finish", "aggregated_output": o, "exit_code": c}}) for o, c in outputs))
+                    "type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py finish", "aggregated_output": o, "exit_code": c}}) for o, c in outputs))
             passed, result = (done.stderr + done.stdout, done.returncode), json.loads(done.stdout.splitlines()[-1])
             # 요구 기록 검사는 앞선 검토를 가리지 않고, 결과나 고정본을 알 수 없으면 같다고도 다르다고도 하지 않는다
             others = {
@@ -723,7 +723,7 @@ class RealRepository(unittest.TestCase):
 class ReviewedRun(unittest.TestCase):
     def completion(self, steps):
         """실제 설치, 검토 도구, 실행기, 보고서를 잇는다. 모델과 모의 사용자만 가짜다. steps 의 글은 명령이고 참·거짓은 검토 통과·돌려보냄이다."""
-        tool = ".agents/skills/wf-verify/verify.py"
+        tool = ".agents/skills/wf-review/verify.py"
         # 에이전트처럼 파이썬 캐시가 생기는 환경에서 실행한다
         env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
 

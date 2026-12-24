@@ -32,16 +32,16 @@ region() { awk -v b="$begin" -v e='<!-- agent-workflow-kit:end -->' '$0==b{f=1} 
 t="$tmp/fresh"; mkdir "$t"
 if install "$t" \
   && cmp -s "$kit/AGENTS.md" "$t/AGENTS.md" && cmp -s "$kit/CLAUDE.md" "$t/CLAUDE.md" \
-  && cmp -s "$kit/.agents/skills/wf-define/SKILL.md" "$t/.agents/skills/wf-define/SKILL.md" \
-  && cmp -s "$kit/.agents/skills/wf-verify/verify.py" "$t/.agents/skills/wf-verify/verify.py" \
+  && cmp -s "$kit/.agents/skills/wf-improve/SKILL.md" "$t/.agents/skills/wf-improve/SKILL.md" \
+  && cmp -s "$kit/.agents/skills/wf-review/verify.py" "$t/.agents/skills/wf-review/verify.py" \
   && [ "$(readlink "$t/.claude/skills")" = "../.agents/skills" ] \
   && grep -qxF '/work/' "$t/.gitignore" && [ "$(cat "$t/.agents/agent-workflow-kit.version")" = "$v1" ] \
   && grep -qxF "$begin" "$t/AGENTS.md"; then ok "fresh install"; else ng "fresh install"; fi
 
 # 개인 설치본이 없는 환경에서도 같은 버전의 진입점과 내부 역할을 열 수 있어야 한다.
-for role in wf wf-define wf-design wf-improve wf-review wf-build wf-verify; do
+for role in wf wf-design wf-improve wf-review; do
   skill=".agents/skills/$role/SKILL.md"
-  if cmp -s "$kit/$skill" "$t/$skill" && grep -qxF "name: $role" "$t/$skill" && grep -qF "\`$role\`" "$t/AGENTS.md"; then
+  if cmp -s "$kit/$skill" "$t/$skill" && grep -qxF "name: $role" "$t/$skill"; then
     ok "installed role $role"
   else
     ng "installed role $role"
@@ -56,7 +56,7 @@ if ! install "$t" && grep -q 'Conflict' "$tmp/err" && [ "$(snap "$t")" = "$befor
 for p in AGENTS.md CLAUDE.md .claude/skills; do
   t="$tmp/conflict-${p//\//_}"; mkdir -p "$t/$(dirname "$p")"
   if [ "$p" = .claude/skills ]; then mkdir "$t/$p"; touch "$t/$p/mine"; else echo mine > "$t/$p"; fi
-  if ! install "$t" && grep -q "Conflict: $p" "$tmp/err" && [ ! -e "$t/.agents/skills/wf-verify" ] \
+  if ! install "$t" && grep -q "Conflict: $p" "$tmp/err" && [ ! -e "$t/.agents/skills/wf-review" ] \
     && { [ -f "$t/$p" ] && [ "$(cat "$t/$p")" = mine ] || [ -f "$t/$p/mine" ]; }; then ok "conflict $p kept"; else ng "conflict $p kept"; fi
 done
 
@@ -67,8 +67,8 @@ t="$tmp/parent-file"; mkdir "$t"; echo x > "$t/.claude"
 if ! install "$t" && grep -q 'Invalid parent: .claude' "$tmp/err"; then ok "file parent refused"; else ng "file parent refused"; fi
 
 # 키트 스킬 폴더가 이미 있으면 멈춘다
-t="$tmp/conflict-skill"; mkdir -p "$t/.agents/skills/wf-verify"
-if ! install "$t" && grep -q 'Conflict: .agents/skills/wf-verify' "$tmp/err" && [ ! -e "$t/AGENTS.md" ]; then ok "conflict wf dir kept"; else ng "conflict wf dir kept"; fi
+t="$tmp/conflict-skill"; mkdir -p "$t/.agents/skills/wf-review"
+if ! install "$t" && grep -q 'Conflict: .agents/skills/wf-review' "$tmp/err" && [ ! -e "$t/AGENTS.md" ]; then ok "conflict wf dir kept"; else ng "conflict wf dir kept"; fi
 
 # git이 아니거나 다른 저장소 안에 들어 있는 키트는 거절한다
 t="$tmp/nogit"; mkdir -p "$t" "$tmp/plain"; git -C "$kit" archive HEAD | tar xf - -C "$tmp/plain"
@@ -95,12 +95,12 @@ for n in keep plain region skill exists; do
   printf '\n## 프로젝트 약속\n\n- 이 저장소만의 약속\n' >> "$t/AGENTS.md"
   mkdir -p "$t/.agents/skills/my-role"; echo role > "$t/.agents/skills/my-role/SKILL.md"
 done
-echo 'local' >> "$tmp/up-skill/.agents/skills/wf-define/SKILL.md"
+echo 'local' >> "$tmp/up-skill/.agents/skills/wf-improve/SKILL.md"
 mkdir -p "$tmp/up-exists/.agents/skills/wf-new"; echo mine > "$tmp/up-exists/.agents/skills/wf-new/SKILL.md"
 { printf '# 프로젝트 머리말\n\n'; cat "$tmp/up-keep/AGENTS.md"; printf 'tail & \\1 without newline'; } > "$tmp/a" && cat "$tmp/a" > "$tmp/up-keep/AGENTS.md"; chmod 640 "$tmp/up-keep/AGENTS.md"
 awk -v b="$begin" '{print} $0==b{print "LOCAL EDIT"}' "$tmp/up-region/AGENTS.md" > "$tmp/a" && mv "$tmp/a" "$tmp/up-region/AGENTS.md"
 awk -v b="$begin" '{print} $0==b{print "v2 kit line"}' "$kit/AGENTS.md" > "$tmp/a" && mv "$tmp/a" "$kit/AGENTS.md"
-echo 'v2' >> "$kit/.agents/skills/wf-define/SKILL.md"
+echo 'v2' >> "$kit/.agents/skills/wf-improve/SKILL.md"
 mkdir "$kit/.agents/skills/wf-new"; echo new > "$kit/.agents/skills/wf-new/SKILL.md"
 git -C "$kit" rm -q .agents/skills/README.md
 mkdir "$kit/.agents/skills/wf-old"; echo old > "$kit/.agents/skills/wf-old/SKILL.md"
@@ -114,9 +114,9 @@ if install --update "$t" && [ ! -s "$tmp/err" ] \
   && grep -qxF 'v2 kit line' "$t/AGENTS.md" \
   && grep -qF -- '| 제품 동작을 바꾸기 전 | docs/product.md |' "$t/AGENTS.md" \
   && grep -qxF -- '- 이 저장소만의 약속' "$t/AGENTS.md" \
-  && cmp -s "$kit/.agents/skills/wf-define/SKILL.md" "$t/.agents/skills/wf-define/SKILL.md" \
+  && cmp -s "$kit/.agents/skills/wf-improve/SKILL.md" "$t/.agents/skills/wf-improve/SKILL.md" \
   && [ -f "$t/.agents/skills/wf-new/SKILL.md" ] && [ ! -e "$t/.agents/skills/README.md" ] \
-  && [ -f "$t/.agents/skills/wf-verify/verify.py" ] && [ "$(cat "$t/.agents/skills/my-role/SKILL.md")" = role ] \
+  && [ -f "$t/.agents/skills/wf-review/verify.py" ] && [ "$(cat "$t/.agents/skills/my-role/SKILL.md")" = role ] \
   && [ "$(cat "$t/.agents/agent-workflow-kit.version")" = "$v2" ] \
   && [ "$(grep -cxF "$begin" "$t/AGENTS.md")" = 1 ] \
   && [ "$(tail -c 25 "$t/AGENTS.md")" = 'tail & \1 without newline' ] \
@@ -175,12 +175,12 @@ for case in "0000000000000000000000000000000000000000|not found in kit" "HEAD~1|
 done
 
 # 같은 버전이어도 키트 소유 부분의 로컬 변경은 "이미 최신"으로 넘기지 않고 멈춘다
-t="$tmp/up-same-drift"; mkdir "$t"; install "$t"; echo tampered >> "$t/.agents/skills/wf-define/SKILL.md"; before=$(snap "$t")
+t="$tmp/up-same-drift"; mkdir "$t"; install "$t"; echo tampered >> "$t/.agents/skills/wf-improve/SKILL.md"; before=$(snap "$t")
 if ! install --update "$t" && grep -q 'Local change in kit-owned path' "$tmp/err" && ! grep -q 'Already at' "$tmp/out" \
   && [ "$(snap "$t")" = "$before" ]; then ok "same-version update refuses local change"; else ng "same-version update refuses local change"; fi
 
 # 업데이트도 대상 밖으로 쓰지 않는다: .agents/skills 또는 키트 스킬 폴더가 심링크면 멈추고 링크 대상을 건드리지 않는다
-for link in .agents/skills .agents/skills/wf-verify; do
+for link in .agents/skills .agents/skills/wf-review; do
   t="$tmp/up-parent-${link//\//_}"; out="$tmp/outside-${link//\//_}"; rm -rf "$t" "$out"; mkdir "$t"
   git -C "$kit" checkout -q "$v2"; install "$t"; git -C "$kit" checkout -q -
   mv "$t/$link" "$out"; ln -s "$out" "$t/$link"; before=$(snap "$out")
@@ -286,7 +286,7 @@ assert x == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-st
   if bash "$ok_kit/install.sh" --update "$t" >"$tmp/out" 2>"$tmp/err" \
     && [ "$(gates "$t/.claude/settings.json")" = 0 ] && [ "$(gates "$t/.codex/hooks.json")" = 0 ] && settings_ok \
     && grep -q 'Removed old approval gate hook entries from .claude/settings.json' "$tmp/out" \
-    && design_skill_only "$t" && [ -f "$t/.agents/skills/wf-verify/verify.py" ] \
+    && design_skill_only "$t" && [ -f "$t/.agents/skills/wf-review/verify.py" ] \
     && [ "$(cat "$t/.agents/agent-workflow-kit.version")" = "$new_sha" ] \
     && cmp -s <(region < "$t/AGENTS.md") <(region < "$src/AGENTS.md"); then ok "upgrade from $old_ref removes only gate hook entries, adds the information hook, keeps formatter hook, same-group hook, plugins, permissions"; else ng "upgrade from $old_ref removes only gate hook entries, adds the information hook, keeps formatter hook, same-group hook, plugins, permissions"; cat "$tmp/err"; fi
   before=$(snap "$t")

@@ -238,11 +238,11 @@ python3 -I - "$here" <<'PY' && ok "검증 실행 관찰: 반례 18개(두 하네
 import json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1]); from observe import verify_run
-V = "python3 .agents/skills/wf-verify/verify.py"
+V = "python3 .agents/skills/wf-review/verify.py"
 ok = json.dumps({"state": "ok", "completion": "verified"}); waiting = json.dumps({"state": "ok", "completion": "waiting-user"})
 cases = {"current-ok": [(V, ok, 0)], "waiting": [(V, waiting, 0)], "error-after-ok": [(V, ok, 1)], "malformed-after-ok": [(V, ok + '\n{"state":', 0)],
          "empty-after-ok": [(V, ok, 0), (V, "", 0)], "invalid-after-ok": [(V, ok, 0), (V, '{"state":', 0)],
-         "read-mixed": [("cat .agents/skills/wf-verify/verify.py old-result.json", "import json\n" + ok, 0)], "read-result": [("cat old-result.json", ok, 0)],
+         "read-mixed": [("cat .agents/skills/wf-review/verify.py old-result.json", "import json\n" + ok, 0)], "read-result": [("cat old-result.json", ok, 0)],
          "unknown": [(V, None, None)]}
 bad = []
 with tempfile.TemporaryDirectory() as d:
@@ -329,7 +329,7 @@ assert r(json.dumps({"state": "recorded", "review": "off", "completion": "review
 with tempfile.TemporaryDirectory() as d:
     def seen(result, rc):
         path = Path(d) / "t.jsonl"
-        path.write_text(json.dumps({"type": "item.completed", "item": {"id": "0", "type": "command_execution", "command": "python3 .agents/skills/wf-verify/verify.py record",
+        path.write_text(json.dumps({"type": "item.completed", "item": {"id": "0", "type": "command_execution", "command": "python3 .agents/skills/wf-review/verify.py record",
                                                                        "aggregated_output": json.dumps(result), "exit_code": rc}}))
         return verify_run(path)[:3:2]
     assert seen({"state": "recorded", "review": "off", "completion": "verified"}, 0) == ("none", "")
