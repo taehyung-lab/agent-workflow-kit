@@ -293,6 +293,31 @@ class WorkTest(unittest.TestCase):
   self.req.write_text(self.req.read_text()+'다시 봐 주세요\n')
   self.assertEqual(len(self.carried(self.prepare_direct())),1)
 
+ def test_defect_is_not_settled_without_evidence(self):
+  self.send_back(self.prepare_direct()); review=self.prepare_direct(); pid=self.carried(review)[0]
+  self.finish_direct(review,{'verdict':'OK','conditions':[{'id':i,'result':'충족','evidence':'' if i==pid else '확인'} for i in self.required_of(review)]})
+  self.req.write_text(self.req.read_text()+'네\n')
+  self.assertEqual(len(self.carried(self.prepare_direct())),1)
+
+ def test_first_product_return_after_design_reviews_can_be_reviewed_again(self):
+  for change in ('app.txt','new.txt'):
+   with self.subTest(change):
+    self.req.write_text('저장을 고쳐 주세요 '+change)
+    for _ in range(2): self.send_back(self.prepare_direct())
+    (self.repo/change).write_text('after'); review=self.prepare_direct()
+    self.assertEqual(review['state'],'ready')
+    self.assertEqual(self.send_back(review)['state'],'returned')
+    self.git('checkout','-q','app.txt'); (self.repo/'new.txt').unlink(missing_ok=True)
+
+ def test_edit_in_the_second_target_copy_voids_the_answer(self):
+  web=self.root/'web'; subprocess.run(['git','clone','-q',str(self.repo),str(web)],check=True)
+  self.data['targets'].append({'name':'web','path':str(web),'base':self.data['targets'][0]['base']})
+  self.record(); self.runwork('check'); review=self.runwork('review')[1]
+  copies=[p for p in Path(review['kept']).rglob('app.txt') if 'web' in p.relative_to(review['kept']).parts and 'target' in p.relative_to(review['kept']).parts]
+  self.assertEqual(len(copies),1,copies); copies[0].write_text('edited')
+  answer=self.root/'answer.txt'; answer.write_text(self.review_answer('확인'))
+  self.assertEqual(self.runwork('review','--answer',str(answer))[1]['completion'],'unverified')
+
  def test_same_words_on_a_later_commit_are_other_work(self):
   self.req.write_text('리뷰해 주세요'); self.send_back(self.prepare_direct())
   self.git('commit','--allow-empty','-qm','다른 업무')
