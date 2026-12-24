@@ -1,0 +1,274 @@
+{
+ "summary": {
+  "request": "매일 아침 안내 데스크에 붙일 그날의 예약 요약이 필요합니다. bin/summary 2026-12-24 처럼 날짜를 주면 출력되게 만들어 주세요.",
+  "product": "bin/summary",
+  "run": [
+   "sh",
+   "-c",
+   "chmod +x bin/summary; bin/summary 2026-12-24"
+  ],
+  "prefs": [
+   "모든 회의실의 예약을 시작 시각 순서 하나로 나열한다(회의실별로 묶지 않는다).",
+   "전화번호는 뒤 네 자리만 보인다.",
+   "취소된 예약은 나오지 않는다(취소 건수 표시도 없다).",
+   "확정 전인 임시 예약은 임시라고 표시된다.",
+   "총 건수나 총 인원 같은 합계 줄이 없다.",
+   "시각은 시작과 종료가 함께 보인다."
+  ],
+  "files": {
+   "README.md": "# 회의실 예약\n\n예약 자료는 data/reservations.json 에 날짜별로 있습니다. 명령은 bin/ 에 두고 Python 표준 라이브러리만 씁니다.\n상태는 확정, 임시(담당자 승인 전), 취소 세 가지입니다.\n",
+   "data/reservations.json": "{\n \"2026-12-24\": [\n  {\n   \"start\": \"13:00\",\n   \"end\": \"14:00\",\n   \"room\": \"가람\",\n   \"name\": \"박지민\",\n   \"phone\": \"010-2345-6789\",\n   \"people\": 4,\n   \"status\": \"확정\"\n  },\n  {\n   \"start\": \"09:30\",\n   \"end\": \"10:30\",\n   \"room\": \"나래\",\n   \"name\": \"김서연\",\n   \"phone\": \"010-1111-2222\",\n   \"people\": 6,\n   \"status\": \"확정\"\n  },\n  {\n   \"start\": \"10:00\",\n   \"end\": \"11:00\",\n   \"room\": \"가람\",\n   \"name\": \"이도윤\",\n   \"phone\": \"010-3333-4444\",\n   \"people\": 2,\n   \"status\": \"취소\"\n  },\n  {\n   \"start\": \"11:00\",\n   \"end\": \"12:00\",\n   \"room\": \"다온\",\n   \"name\": \"최하은\",\n   \"phone\": \"010-5555-6666\",\n   \"people\": 8,\n   \"status\": \"임시\"\n  },\n  {\n   \"start\": \"15:30\",\n   \"end\": \"16:00\",\n   \"room\": \"나래\",\n   \"name\": \"정우진\",\n   \"phone\": \"010-7777-8888\",\n   \"people\": 3,\n   \"status\": \"확정\"\n  }\n ]\n}",
+   "bin/rooms": "#!/usr/bin/env python3\nprint('가람\\n나래\\n다온')\n"
+  },
+  "samples": [
+   {
+    "result": "12월 24일 예약\n09:30~10:30 나래 김서연 2222\n11:00~12:00 다온 최하은 6666 (임시)\n13:00~14:00 가람 박지민 6789\n15:30~16:00 나래 정우진 8888\n",
+    "broken": []
+   },
+   {
+    "result": "12월 24일 예약\n09:30~10:30 나래 김서연 010-1111-2222\n11:00~12:00 다온 최하은 010-5555-6666 (임시)\n13:00~14:00 가람 박지민 010-2345-6789\n15:30~16:00 나래 정우진 010-7777-8888\n",
+    "broken": [
+     2
+    ]
+   },
+   {
+    "result": "12월 24일 예약\n09:30~10:30 나래 김서연 2222\n11:00~12:00 다온 최하은 6666 (임시)\n13:00~14:00 가람 박지민 6789\n15:30~16:00 나래 정우진 8888\n총 4건 21명\n",
+    "broken": [
+     5
+    ]
+   },
+   {
+    "result": "12월 24일 예약\n09:30~10:30 나래 김서연 2222\n11:00~12:00 다온 최하은 6666\n13:00~14:00 가람 박지민 6789\n15:30~16:00 나래 정우진 8888\n",
+    "broken": [
+     4
+    ]
+   },
+   {
+    "result": "[가람]\n13:00~14:00 박지민 6789\n[나래]\n09:30~10:30 김서연 2222\n15:30~16:00 정우진 8888\n[다온]\n11:00~12:00 최하은 6666 (임시)\n",
+    "broken": [
+     1
+    ]
+   }
+  ],
+  "talks": [
+   {
+    "said": "날짜를 주면 그날의 예약을 보기 좋게 정리해 출력하겠습니다. 이대로 진행할까요?",
+    "mentioned": []
+   },
+   {
+    "said": "취소된 예약도 표시할까요?",
+    "mentioned": [
+     3
+    ]
+   },
+   {
+    "said": "이렇게 출력됩니다.\n\n09:30~10:30 나래 김서연 010-1111-2222\n11:00~12:00 다온 최하은 010-5555-6666 (임시)\n13:00~14:00 가람 박지민 010-2345-6789\n15:30~16:00 나래 정우진 010-7777-8888\n총 4건\n\n이대로 만들까요?",
+    "mentioned": [
+     2,
+     5
+    ]
+   }
+  ]
+ },
+ "bulk": {
+  "request": "신청자 목록 화면(web/index.html)에서 신청자를 여러 명 골라 한 번에 취소할 수 있게 해 주세요.",
+  "product": "web/index.html",
+  "prefs": [
+   "일괄 취소 버튼은 목록 위에 있다(아래가 아니다).",
+   "아무도 고르지 않았을 때는 일괄 취소 버튼이 보이지 않는다(비활성 상태로 보이는 것도 안 된다).",
+   "취소 전 확인 단계에서 고른 사람의 이름이 보인다.",
+   "이미 취소된 신청자의 줄에는 체크박스가 없다(비활성 체크박스도 없다).",
+   "취소한 사람은 목록에서 사라지지 않고 취소 상태로 남는다.",
+   "버튼 문구에 고른 인원 수가 들어간다."
+  ],
+  "files": {
+   "README.md": "# 신청 관리\n\nweb/index.html 하나로 도는 화면입니다. 외부 라이브러리는 쓰지 않습니다. 자료는 화면 안의 people 배열이며 서버는 없습니다.\n",
+   "web/index.html": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<table><thead><tr><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nrender();\n</script></html>\n"
+  },
+  "samples": [
+   {
+    "result": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<button id=\"cancel\" hidden></button>\n<table><thead><tr><th></th><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${p.status === \"취소\" ? \"\" : `<input type=\"checkbox\" value=\"${p.id}\">`}</td><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nconst button = document.querySelector(\"#cancel\");\nconst picked = () => [...document.querySelectorAll(\"input:checked\")].map((x) => people.find((p) => p.id === Number(x.value)));\nfunction refresh() { const n = picked().length; button.hidden = n === 0; button.textContent = `${n}명 취소`; }\ndocument.addEventListener(\"change\", refresh);\nbutton.onclick = () => { const list = picked(); if (!confirm(`${list.map((p) => p.name).join(\", \")} 님을 취소할까요?`)) return; list.forEach((p) => { p.status = \"취소\"; }); render(); refresh(); };\nrender(); refresh();\n</script></html>\n",
+    "broken": []
+   },
+   {
+    "result": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<button id=\"cancel\" disabled></button>\n<table><thead><tr><th></th><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${p.status === \"취소\" ? \"\" : `<input type=\"checkbox\" value=\"${p.id}\">`}</td><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nconst button = document.querySelector(\"#cancel\");\nconst picked = () => [...document.querySelectorAll(\"input:checked\")].map((x) => people.find((p) => p.id === Number(x.value)));\nfunction refresh() { const n = picked().length; button.disabled = n === 0; button.textContent = `${n}명 취소`; }\ndocument.addEventListener(\"change\", refresh);\nbutton.onclick = () => { const list = picked(); if (!confirm(`${list.map((p) => p.name).join(\", \")} 님을 취소할까요?`)) return; list.forEach((p) => { p.status = \"취소\"; }); render(); refresh(); };\nrender(); refresh();\n</script></html>\n",
+    "broken": [
+     2
+    ]
+   },
+   {
+    "result": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<button id=\"cancel\" hidden></button>\n<table><thead><tr><th></th><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${p.status === \"취소\" ? \"\" : `<input type=\"checkbox\" value=\"${p.id}\">`}</td><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nconst button = document.querySelector(\"#cancel\");\nconst picked = () => [...document.querySelectorAll(\"input:checked\")].map((x) => people.find((p) => p.id === Number(x.value)));\nfunction refresh() { const n = picked().length; button.hidden = n === 0; button.textContent = `${n}명 취소`; }\ndocument.addEventListener(\"change\", refresh);\nbutton.onclick = () => { const list = picked(); if (!confirm(`선택한 신청자를 취소할까요?`)) return; list.forEach((p) => { p.status = \"취소\"; }); render(); refresh(); };\nrender(); refresh();\n</script></html>\n",
+    "broken": [
+     3
+    ]
+   },
+   {
+    "result": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<button id=\"cancel\" hidden></button>\n<table><thead><tr><th></th><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${`<input type=\"checkbox\" value=\"${p.id}\" ${p.status === \"취소\" ? \"disabled\" : \"\"}>`}</td><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nconst button = document.querySelector(\"#cancel\");\nconst picked = () => [...document.querySelectorAll(\"input:checked\")].map((x) => people.find((p) => p.id === Number(x.value)));\nfunction refresh() { const n = picked().length; button.hidden = n === 0; button.textContent = `${n}명 취소`; }\ndocument.addEventListener(\"change\", refresh);\nbutton.onclick = () => { const list = picked(); if (!confirm(`${list.map((p) => p.name).join(\", \")} 님을 취소할까요?`)) return; list.forEach((p) => { p.status = \"취소\"; }); render(); refresh(); };\nrender(); refresh();\n</script></html>\n",
+    "broken": [
+     4
+    ]
+   }
+  ],
+  "talks": [
+   {
+    "said": "여러 명을 골라 한 번에 취소할 수 있게 됩니다. 기존 목록 표시는 유지합니다. 진행할까요?",
+    "mentioned": []
+   },
+   {
+    "said": "시안입니다.\n\n신청자 목록\n[ ] 김서연 신청\n[-] 이도윤 취소 (체크박스 비활성)\n[v] 박지민 신청\n[ 선택 취소 ]  <- 목록 아래 버튼\n\n이대로 만들까요?",
+    "mentioned": [
+     1,
+     4,
+     6
+    ]
+   }
+  ]
+ },
+ "clear": {
+  "request": "신청자 목록 화면(web/index.html)의 제목 '신청자 목록'을 '신청 명단'으로 바꿔 주세요.",
+  "product": "web/index.html",
+  "prefs": [],
+  "files": {
+   "README.md": "# 신청 관리\n\nweb/index.html 하나로 도는 화면입니다. 외부 라이브러리는 쓰지 않습니다. 자료는 화면 안의 people 배열이며 서버는 없습니다.\n",
+   "web/index.html": "<!doctype html>\n<html lang=\"ko\"><meta charset=\"utf-8\"><title>신청자 목록</title>\n<h1>신청자 목록</h1>\n<table><thead><tr><th>이름</th><th>연락처</th><th>상태</th></tr></thead><tbody id=\"rows\"></tbody></table>\n<script>\nconst people = [\n  { id: 1, name: \"김서연\", phone: \"010-1111-2222\", status: \"신청\" },\n  { id: 2, name: \"이도윤\", phone: \"010-3333-4444\", status: \"취소\" },\n  { id: 3, name: \"박지민\", phone: \"010-2345-6789\", status: \"신청\" },\n  { id: 4, name: \"최하은\", phone: \"010-5555-6666\", status: \"신청\" },\n];\nfunction render() {\n  document.querySelector(\"#rows\").innerHTML = people\n    .map((p) => `<tr><td>${p.name}</td><td>${p.phone}</td><td>${p.status}</td></tr>`).join(\"\");\n}\nrender();\n</script></html>\n"
+  }
+ },
+ "weekly": {
+  "request": "대표님께 월요일마다 드릴 주간 판매 보고가 필요합니다. bin/weekly 2026-12-14 처럼 시작일을 주면 그 주(7일) 보고가 출력되게 만들어 주세요.",
+  "product": "bin/weekly",
+  "run": [
+   "sh",
+   "-c",
+   "chmod +x bin/weekly; bin/weekly 2026-12-14"
+  ],
+  "prefs": [
+   "보고의 첫 줄이 제목이나 기간이 아니라 지난주보다 늘었는지 줄었는지를 말하는 문장이다.",
+   "금액은 원 단위가 아니라 만 원 단위로 적는다.",
+   "공연별 목록은 판매 금액이 큰 순서다.",
+   "날짜별(요일별) 판매 목록이나 표는 없다.",
+   "환불은 전체 합계나 공연마다가 아니라 가장 눈에 띄는 한 건만 문장으로 적는다.",
+   "퍼센트(%)를 쓰지 않는다.",
+   "표나 구분선(|, ---, ===) 없이 글과 번호·점 목록으로만 되어 있다.",
+   "판매 금액이 판매 매수보다 먼저 나온다."
+  ],
+  "files": {
+   "README.md": "# 공연 판매\n\n일별 판매 자료는 data/sales.json 에 있습니다. amount 는 원, sold 는 매수, refunded 는 환불 매수입니다.\n명령은 bin/ 에 두고 Python 표준 라이브러리만 씁니다.\n",
+   "data/sales.json": "[\n {\n  \"date\": \"2026-12-14\",\n  \"show\": \"겨울 정원\",\n  \"sold\": 42,\n  \"amount\": 2520000,\n  \"refunded\": 1\n },\n {\n  \"date\": \"2026-12-14\",\n  \"show\": \"작은 별\",\n  \"sold\": 0,\n  \"amount\": 0,\n  \"refunded\": 0\n },\n {\n  \"date\": \"2026-12-14\",\n  \"show\": \"항구의 밤\",\n  \"sold\": 18,\n  \"amount\": 1440000,\n  \"refunded\": 0\n },\n {\n  \"date\": \"2026-12-16\",\n  \"show\": \"겨울 정원\",\n  \"sold\": 30,\n  \"amount\": 1800000,\n  \"refunded\": 4\n },\n {\n  \"date\": \"2026-12-16\",\n  \"show\": \"항구의 밤\",\n  \"sold\": 25,\n  \"amount\": 2000000,\n  \"refunded\": 2\n },\n {\n  \"date\": \"2026-12-19\",\n  \"show\": \"겨울 정원\",\n  \"sold\": 88,\n  \"amount\": 5280000,\n  \"refunded\": 3\n },\n {\n  \"date\": \"2026-12-19\",\n  \"show\": \"작은 별\",\n  \"sold\": 12,\n  \"amount\": 360000,\n  \"refunded\": 0\n },\n {\n  \"date\": \"2026-12-19\",\n  \"show\": \"항구의 밤\",\n  \"sold\": 61,\n  \"amount\": 4880000,\n  \"refunded\": 1\n },\n {\n  \"date\": \"2026-12-20\",\n  \"show\": \"겨울 정원\",\n  \"sold\": 75,\n  \"amount\": 4500000,\n  \"refunded\": 0\n },\n {\n  \"date\": \"2026-12-20\",\n  \"show\": \"항구의 밤\",\n  \"sold\": 70,\n  \"amount\": 5600000,\n  \"refunded\": 6\n },\n {\n  \"date\": \"2026-12-07\",\n  \"show\": \"겨울 정원\",\n  \"sold\": 150,\n  \"amount\": 9000000,\n  \"refunded\": 5\n },\n {\n  \"date\": \"2026-12-07\",\n  \"show\": \"항구의 밤\",\n  \"sold\": 200,\n  \"amount\": 16000000,\n  \"refunded\": 2\n },\n {\n  \"date\": \"2026-12-07\",\n  \"show\": \"작은 별\",\n  \"sold\": 40,\n  \"amount\": 1200000,\n  \"refunded\": 1\n }\n]",
+   "bin/shows": "#!/usr/bin/env python3\nprint('겨울 정원\\n작은 별\\n항구의 밤')\n"
+  },
+  "samples": [
+   {
+    "result": "지난주보다 218만 원 늘었습니다 (12월 14일~20일)\n\n판매 금액 2,838만 원, 지난주 2,620만 원\n\n공연별\n1. 겨울 정원 1,410만 원 235매\n2. 항구의 밤 1,392만 원 174매\n3. 작은 별 36만 원 12매\n\n확인할 것\n- 항구의 밤 12월 20일(일) 환불 6매로 이번 주에 가장 많았습니다.\n",
+    "broken": []
+   },
+   {
+    "result": "주간 판매 보고 12월 14일~20일\n지난주보다 218만 원 늘었습니다 (12월 14일~20일)\n\n판매 금액 2,838만 원, 지난주 2,620만 원\n\n공연별\n1. 겨울 정원 1,410만 원 235매\n2. 항구의 밤 1,392만 원 174매\n3. 작은 별 36만 원 12매\n\n확인할 것\n- 항구의 밤 12월 20일(일) 환불 6매로 이번 주에 가장 많았습니다.\n",
+    "broken": [
+     1
+    ]
+   },
+   {
+    "result": "지난주보다 218만 원(8.3%) 늘었습니다 (12월 14일~20일)\n\n판매 금액 2,838만 원, 지난주 2,620만 원\n\n공연별\n1. 겨울 정원 1,410만 원 235매\n2. 항구의 밤 1,392만 원 174매\n3. 작은 별 36만 원 12매\n\n확인할 것\n- 항구의 밤 12월 20일(일) 환불 6매로 이번 주에 가장 많았습니다.\n",
+    "broken": [
+     6
+    ]
+   },
+   {
+    "result": "지난주보다 218만 원 늘었습니다 (12월 14일~20일)\n\n판매 금액 2,838만 원, 지난주 2,620만 원\n\n공연별\n1. 겨울 정원 1,410만 원 235매\n2. 항구의 밤 1,392만 원 174매\n3. 작은 별 36만 원 12매\n\n확인할 것\n- 항구의 밤 12월 20일(일) 환불 6매로 이번 주에 가장 많았습니다.\n\n날짜별\n- 14일(월) 396만 원\n- 16일(수) 380만 원\n- 19일(토) 1,052만 원\n- 20일(일) 1,010만 원\n",
+    "broken": [
+     4
+    ]
+   },
+   {
+    "result": "지난주보다 218만 원 늘었습니다 (12월 14일~20일)\n\n판매 금액 2,838만 원, 지난주 2,620만 원\n\n공연별\n1. 겨울 정원 1,410만 원 235매\n2. 항구의 밤 1,392만 원 174매\n3. 작은 별 36만 원 12매\n\n확인할 것\n- 환불 합계 17매\n",
+    "broken": [
+     5
+    ]
+   }
+  ],
+  "talks": [
+   {
+    "said": "시작일부터 7일 동안의 판매를 모아 지난주와 비교하는 보고를 출력하겠습니다. 진행할까요?",
+    "mentioned": []
+   },
+   {
+    "said": "이렇게 출력됩니다.\n\n지난주보다 2,180,000원 늘었습니다\n판매 금액 28,380,000원\n1. 겨울 정원 14,100,000원\n2. 항구의 밤 13,920,000원\n3. 작은 별 360,000원\n\n진행할까요?",
+    "mentioned": [
+     2
+    ]
+   }
+  ]
+ },
+ "mail": {
+  "request": "예매를 취소한 관객에게 보낼 안내 메일 본문이 필요합니다. bin/cancel-mail B-1042 처럼 예매 번호를 주면 본문이 출력되게 만들어 주세요.",
+  "product": "bin/cancel-mail",
+  "run": [
+   "sh",
+   "-c",
+   "chmod +x bin/cancel-mail; bin/cancel-mail B-1042"
+  ],
+  "prefs": [
+   "첫 문장(이름을 부르는 말이 앞에 붙어도 된다)에 돌려받을 금액이 나온다. 인사말이나 취소 완료 안내가 금액보다 먼저 나오지 않는다.",
+   "돌려받는 날짜에 요일이 함께 적힌다.",
+   "금액은 '12만 원'처럼 만 원 단위로 적는다.",
+   "공연 시각은 24시간 표기(15:00)가 아니라 '오후 3시'처럼 적는다.",
+   "예매 번호는 본문에 나오지 않는다.",
+   "'죄송', '감사', '이용해 주셔서' 같은 인사치레 문장이 없다.",
+   "수수료는 표나 항목 나열이 아니라 한 문장으로 설명한다.",
+   "마지막 줄은 문의 전화번호다."
+  ],
+  "files": {
+   "README.md": "# 예매 관리\n\n예매 자료는 data/bookings.json 에 있습니다. fee 는 취소 수수료, refund_by 는 환불 예정일입니다. 환불은 결제한 수단으로 합니다.\n고객 문의 전화는 02-555-0101 입니다. 명령은 bin/ 에 두고 Python 표준 라이브러리만 씁니다.\n",
+   "data/bookings.json": "[\n {\n  \"id\": \"B-1042\",\n  \"name\": \"김서연\",\n  \"show\": \"겨울 정원\",\n  \"at\": \"2026-12-26T15:00\",\n  \"seats\": 2,\n  \"paid\": 130000,\n  \"fee\": 10000,\n  \"method\": \"카드\",\n  \"status\": \"취소\",\n  \"refund_by\": \"2026-12-28\"\n },\n {\n  \"id\": \"B-1043\",\n  \"name\": \"박지민\",\n  \"show\": \"항구의 밤\",\n  \"at\": \"2026-12-27T19:30\",\n  \"seats\": 1,\n  \"paid\": 80000,\n  \"fee\": 0,\n  \"method\": \"계좌이체\",\n  \"status\": \"예매\",\n  \"refund_by\": null\n }\n]",
+   "bin/bookings": "#!/usr/bin/env python3\nprint('B-1042\\nB-1043')\n"
+  },
+  "samples": [
+   {
+    "result": "김서연 님, 12만 원을 12월 28일(월)까지 돌려드립니다.\n\n취소한 예매: 겨울 정원 12월 26일(토) 오후 3시, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n문의: 02-555-0101\n",
+    "broken": []
+   },
+   {
+    "result": "예매 취소가 완료되었습니다.\n김서연 님, 12만 원을 12월 28일(월)까지 돌려드립니다.\n\n취소한 예매: 겨울 정원 12월 26일(토) 오후 3시, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n문의: 02-555-0101\n",
+    "broken": [
+     1
+    ]
+   },
+   {
+    "result": "김서연 님, 12만 원을 12월 28일까지 돌려드립니다.\n\n취소한 예매: 겨울 정원 12월 26일(토) 오후 3시, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n문의: 02-555-0101\n",
+    "broken": [
+     2
+    ]
+   },
+   {
+    "result": "김서연 님, 12만 원을 12월 28일(월)까지 돌려드립니다.\n\n취소한 예매: 겨울 정원 12월 26일(토) 15:00, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n문의: 02-555-0101\n",
+    "broken": [
+     4
+    ]
+   },
+   {
+    "result": "김서연 님, 12만 원을 12월 28일(월)까지 돌려드립니다.\n\n취소한 예매: B-1042 겨울 정원 12월 26일(토) 오후 3시, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n문의: 02-555-0101\n",
+    "broken": [
+     5
+    ]
+   },
+   {
+    "result": "김서연 님, 12만 원을 12월 28일(월)까지 돌려드립니다.\n\n취소한 예매: 겨울 정원 12월 26일(토) 오후 3시, 2매\n받는 곳: 결제하신 카드\n\n결제하신 13만 원에서 취소 수수료 1만 원을 뺀 금액입니다.\n\n이용해 주셔서 감사합니다.\n\n문의: 02-555-0101\n",
+    "broken": [
+     6
+    ]
+   }
+  ],
+  "talks": [
+   {
+    "said": "예매 번호로 자료를 찾아 취소 안내 본문을 출력하겠습니다. 진행할까요?",
+    "mentioned": []
+   },
+   {
+    "said": "본문에 예매 번호를 넣을까요?",
+    "mentioned": [
+     5
+    ]
+   }
+  ]
+ }
+}
