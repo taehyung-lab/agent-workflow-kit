@@ -160,15 +160,15 @@ if os.environ.get('CODEX_HOME'):
             fake = tools / 'codex'
             fake.write_text('#!/bin/sh\necho \'{"thread_id":"one"}\'\necho "args $*"\n')
             fake.chmod(0o755)
-            with patch.dict(os.environ, {'PATH': os.pathsep.join([str(tools), str(home / '.claude/bin'), str(home), os.environ['PATH']]), 'HOME': str(home)}):
+            with patch.dict(os.environ, {'PATH': os.pathsep.join([str(tools), str(home / '.claude/bin'), str(home / '.claude'), str(home), os.environ['PATH']]), 'HOME': str(home)}):
                 session = HARNESSES['codex'](project, profile='comparison')
                 config = tomllib.loads((Path(session.home) / 'config.toml').read_text())
                 logs = [Path(t.log).read_text() for t in (session.start('request', root / 'a'), session.resume('again', root / 'b'))]
                 session.close()
             files = config['permissions'][config['default_permissions']]['filesystem']
             real = os.path.realpath(home)
-            # 프로그램 폴더와 프로젝트만 열고 개인 폴더(~/.claude/bin)와 홈 자체는 PATH 에 있어도 열지 않는다
-            self.assertEqual(files, {real: 'deny', real + '/tools': 'read', real + '/tools/bin': 'read', real + '/project': 'write'})
+            # 프로그램 폴더와 프로젝트만 연다. 개인 폴더 안의 프로그램(삭제 안전장치 등)은 열지만, 개인 폴더와 홈 자체는 PATH 에 있어도 열지 않는다
+            self.assertEqual(files, {real: 'deny', real + '/tools': 'read', real + '/tools/bin': 'read', real + '/.claude/bin': 'read', real + '/project': 'write'})
             self.assertEqual(config['model'], 'mine')
             self.assertNotIn('sandbox_mode', config)  # 옛 설정이 남으면 Codex 는 위 권한을 쓰지 않는다
             self.assertNotIn('mcp_servers', config)

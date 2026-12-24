@@ -93,11 +93,13 @@ def run_case(kit, suite, case, work):
     d = Path(tempfile.mkdtemp(dir=work)); (d / "bin").mkdir(); (d / "v").mkdir()
     if suite.get("variants", True):
         variants(task_dir, d / "v")
+    if (task_dir / "control").is_dir():  # 세션은 실제 홈(키트가 있는 곳)을 열지 못하므로 정답 구현을 옮겨 둔다
+        shutil.copytree(task_dir / "control", d / "control")
     (d / "bin/claude").write_text(FAKE, encoding="utf-8"); (d / "bin/claude").chmod(0o755)
     (d / "scen.json").write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
     (d / "pins.json").write_text(json.dumps({"claude": {"cli": "fake 0", "model": "m"}, "codex": {"cli": "fake 0", "model": "m"}, "mock_user": "m"}))
     env = {**os.environ, "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "CMP_TASK": suite["task"], "EVALS_PINS": str(d / "pins.json"),
-           **case.get("env", {}), "SCEN_FILE": str(d / "scen.json"), "SCEN_N": str(d / "n"), "SCEN_VARIANTS": str(d / "v"), "SCEN_CONTROL": str(task_dir / "control")}
+           **case.get("env", {}), "SCEN_FILE": str(d / "scen.json"), "SCEN_N": str(d / "n"), "SCEN_VARIANTS": str(d / "v"), "SCEN_CONTROL": str(d / "control")}
     subprocess.run([sys.executable, "-I", str(kit / "evals/goalflow/compare.py"), "none", "claude", "1", str(d / "out")],
                    env=env, capture_output=True, text=True, timeout=600)
     metas = list((d / "out").glob("*.meta.json"))

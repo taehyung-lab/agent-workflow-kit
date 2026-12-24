@@ -335,7 +335,8 @@ class Harness:
 
 
 def _home_access(cli, project):
-    """비교 세션이 실제 홈에서 열 수 있는 자리 {경로: 'read'·'write'}. 프로그램이 있는 폴더와 프로젝트뿐이고, 나머지는 막는다.
+    """비교 세션이 실제 홈에서 열 수 있는 자리 {경로: 'read'·'write'}. 프로그램이 있는 폴더(PATH)와 프로젝트뿐이고, 나머지는 막는다.
+    PATH 의 폴더를 막으면 그 안의 명령이 다음 폴더로 넘어가지 않고 실패한다(Claude Code 가 앞에 두는 삭제 안전장치 rm).
     임시 홈만으로는 모델이 /Users/*/.agents/USER.md 처럼 실제 경로를 찾아 여는 것을 막지 못한다."""
     home = Path.home().resolve()
     programs = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
@@ -343,7 +344,7 @@ def _home_access(cli, project):
     personal = [home / name for name in (".agents", ".claude", ".codex")]
     access = {}
     for place in map(lambda p: p.resolve(), programs):
-        if home in place.parents and place.is_dir() and not any(place == p or p in place.parents or place in p.parents for p in personal):
+        if home in place.parents and place.is_dir() and not any(place == p or place in p.parents for p in personal):
             access[str(place)] = "read"
     place = Path(project).resolve()
     if home in place.parents:
