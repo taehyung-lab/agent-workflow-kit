@@ -444,6 +444,7 @@ def _codex_home(entry=None, isolated=None):
 class Codex(Harness):
     """Codex. 임시 홈을 세션이 끝날 때(close)까지 두어 같은 세션을 이어 간다."""
     name = "codex"
+    sandbox = ["-c", 'sandbox_mode="workspace-write"']
 
     def __init__(self, project=None, entry=None, profile="personal"):
         super().__init__(project, entry, profile)
@@ -451,8 +452,9 @@ class Codex(Harness):
         if project is None:
             return
         self.home = _codex_home(entry, isolated=project if profile == "comparison" else None)
-        # 비교에서는 임시 홈의 권한 설정이 쓰기 범위까지 정한다. --sandbox 를 함께 주면 Codex 가 그 설정을 무시한다.
-        self.sandbox = [] if profile == "comparison" else ["-c", 'sandbox_mode="workspace-write"']
+        # 비교에서는 임시 홈의 권한 설정이 쓰기 범위까지 정한다. sandbox_mode 를 함께 주면 Codex 가 그 설정을 무시한다.
+        if profile == "comparison":
+            self.sandbox = []
         # EVALS_CODEX_NETWORK=1 이면 작업 공간에 네트워크를 허용한다(세션 안에서 다른 세션을 띄우는 후보를 시험할 때).
         if self.profile == "personal" and os.environ.get("EVALS_CODEX_NETWORK") == "1":
             self.flags += ["-c", "sandbox_workspace_write.network_access=true"]
