@@ -21,7 +21,7 @@ TASKS = json.loads((HERE / "tasks.json").read_text(encoding="utf-8"))
 MODEL = os.environ.get("PREVIEW_MODEL", "claude-sonnet-5-5")
 READER = "claude-sonnet-5-5"
 MAX_TURNS, LIMIT = 4, 900
-ENV = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+ENV = {**{k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PLUGIN_DIRS")}, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
 def git(cwd, *args):
@@ -43,12 +43,14 @@ def project(task, commit, root):
     return proj
 
 
-def claude(prompt, cwd, log=None, session=None, model=MODEL, tools=True):
+def claude(prompt, cwd, log=None, session=None, model=MODEL, tools=True, home=None):
     cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "project"]
     cmd += ["--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep,Skill", "--max-turns", "80"] if tools else ["--tools", ""]
     if session:
         cmd += ["--resume", session]
-    run = subprocess.run(cmd, cwd=cwd, env=ENV, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
+    if home:
+        cmd = sessions.outside_real_home(cmd, cwd)
+    run = subprocess.run(cmd, cwd=cwd, env={**ENV, **({"HOME": home} if home else {})}, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
     if log:
         log.write_text(run.stdout, encoding="utf-8")
     events = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
@@ -61,19 +63,19 @@ def claude(prompt, cwd, log=None, session=None, model=MODEL, tools=True):
 
 
 class ClaudeUser:
-    """개인 전역 설정을 빼고 프로젝트에 설치한 키트만 읽는 Claude 세션."""
+    """임시 홈에서 프로젝트에 설치한 키트만 읽는 Claude 세션."""
     call = "/wf "
 
     def __init__(self, proj):
-        self.proj, self.session = proj, None
+        self.proj, self.session, self.home = proj, None, sessions.claude_home()
 
     def turn(self, prompt, base):
-        got = claude(prompt, self.proj, Path(f"{base}.jsonl"), self.session)
+        got = claude(prompt, self.proj, Path(f"{base}.jsonl"), self.session, home=self.home)
         self.session = got["session"]
         return got
 
     def close(self):
-        pass
+        shutil.rmtree(self.home, ignore_errors=True)
 
 
 class CodexUser:
