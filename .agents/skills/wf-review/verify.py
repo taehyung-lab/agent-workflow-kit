@@ -1353,7 +1353,7 @@ def stale(pd):
 
 def finish_review(args, answer):
     """검토자의 답을 판정한다. 대상이나 제공된 근거가 바뀌었으면 미확인."""
-    keep = Path(opt(args, "--round") or "").resolve()
+    keep = Path(opt(args, "--round") or "")
     check = opt(args, "--check")
     if not (keep / "pending.json").is_file() or check not in CHECKS:
         return ReviewResult(None, 2, (USAGE,))
