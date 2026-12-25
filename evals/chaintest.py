@@ -3,7 +3,7 @@
   python3 -I evals/chaintest.py
 
 설치되는 글(AGENTS.md 키트 영역, .agents/skills 의 글)이 서로를 가리키는 자리를 따라가 본다. 문장이 좋은지는 보지 않는다.
-1. 설치되는 스킬이 정한 넷이고, 스킬별 결과는 각 SKILL.md 의 description 에만 두며, 각 파일의 이름·설명과 끝 조건을 확인한다.
+1. 설치되는 스킬이 정한 다섯이고, 스킬별 결과는 각 SKILL.md 의 description 에만 두며, 각 파일의 이름·설명과 끝 조건을 확인한다.
 3. 가리킴: 글 속의 링크·`wf-…` 이름·"기본 N"·「절 이름」이 실제 파일·단계·번호·제목에 닿는다.
 """
 import re, sys
@@ -11,7 +11,7 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
 SKILLS = KIT / ".agents/skills"
-ENTRY = ["wf", "wf-design", "wf-improve", "wf-review"]
+ENTRY = ["wf", "wf-define", "wf-design", "wf-improve", "wf-review"]
 bad = []
 installed = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
 if installed != set(ENTRY):
@@ -50,7 +50,7 @@ for name in ENTRY:
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
 # flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
 # 파일이 있어도 역할을 잘못 연결하거나 인계를 지우거나, 정하지 않은 역할로 새 길을 내면 발견한다.
-handoffs = {"wf": {"wf-design", "wf-improve", "wf-review"}, "wf-design": set(), "wf-improve": {"wf-design"}, "wf-review": set()}
+handoffs = {"wf": {"wf-define", "wf-design", "wf-improve", "wf-review"}, "wf-define": set(), "wf-design": set(), "wf-improve": {"wf-design"}, "wf-review": set()}
 for owner in roles:
     linked = set(re.findall(r"\]\(\.\./([\w-]+)/SKILL\.md\)", texts.get(f"{owner}/SKILL.md", "")))
     if extra := linked - handoffs[owner]:
