@@ -89,11 +89,22 @@ class WorkTest(unittest.TestCase):
   return subprocess.run(['python3',str(TOOL.with_name('verify.py')),'finish','--round',review['kept'],'--check','PASS'],
                         cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
 
+<<<<<<< ours
  def test_round_folder_given_as_relative_path_is_the_same_round(self):
   review=self.prepare_direct()
   review['kept']=os.path.relpath(review['kept'],Path(self.repo).resolve())
   done=self.finish_direct(review,{'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'같은 결과'}]})
   self.assertIn('"state": "ok"',done.stdout)
+=======
+ def test_finish_relative_round_matches_prepared_directory(self):
+  review=self.prepare_direct()
+  absolute=Path(review['kept'])
+  review['kept']=str(absolute.relative_to(self.repo.resolve()))
+  result=self.finish_direct(review,{'verdict':'OK','conditions':[
+      {'id':'TV1','result':'충족','evidence':'same prepared input'}]})
+  self.assertEqual(result.returncode,0,result.stdout)
+  self.assertEqual(json.loads(result.stdout)['completion'],'verified')
+>>>>>>> theirs
 
  def test_direct_review_needs_recheck_and_new_request_starts_clean(self):
   first=self.prepare_direct()
