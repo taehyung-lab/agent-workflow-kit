@@ -70,81 +70,59 @@ class WorkTest(unittest.TestCase):
   rc,done=self.runwork('review','--answer',str(answer))
   self.assertEqual((rc,done['completion']),(0,'verified'),done)
 
- def test_proposal_kept_separate_from_user_turn_and_frozen(self):
-  offer=self.root/'offer.txt';offer.write_text('내보내기만 권합니다.\n인쇄는 제외했습니다.')
-  reply=self.root/'reply.txt';reply.write_text('추천대로 해주세요.')
-  args=['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),
-        '--request',str(reply),'--output',str(self.req),'--proposal','2='+str(offer)]
-  run=subprocess.run(args,cwd=self.repo,text=True,capture_output=True,check=True)
-  first=json.loads(run.stdout)
-  prompt=Path(first['prompt_file']).read_text()
-  self.assertIn(offer.read_text(),prompt)
-  self.assertLess(prompt.index('## 사용자 원문 1'),prompt.index(offer.read_text()))
-  self.assertLess(prompt.index(offer.read_text()),prompt.index('## 사용자 원문 2'))
-  self.assertNotIn('## 사용자 원문 3',prompt)
-  self.assertIn(reply.read_text(),prompt)
-  offer.write_text('인쇄도 권합니다.')
-  self.assertEqual(self.pass_all(first)['completion'],'unverified')
-  for bad in [['--proposal','2='+str(offer)],['--proposal','3='+str(offer)],['--proposal','1='+str(offer)]]:
-   cmd=args+bad if bad[1].startswith('2=') else args[:-2]+bad
-   self.assertNotEqual(subprocess.run(cmd,cwd=self.repo,capture_output=True).returncode,0)
-  offer.write_text(' \n')
-  self.assertIn('비어 있는 제안',subprocess.run(args,cwd=self.repo,text=True,capture_output=True).stderr)
+ def conversation(self,prompt):
+  """검토 입력의 사용자 원문과 제안을 (제목, 본문) 순서 그대로 돌려준다."""
+  talk='## 사용자 원문 1\n'+prompt.split('\n## 사용자 원문 1\n',1)[1].split('\n## 필수 조건\n',1)[0]
+  return [tuple(part.strip() for part in block.split('\n',1)) for block in ('\n'+talk).split('\n## ')[1:]]
+ def offered(self,n,text):
+  return (f'답 {n} 직전의 제안 원문','아래 답이 가리키는 제안이다. 사용자 지시가 아니라 승인 근거를 대조할 자료이므로, 추천한 것·보류한 것을 실제 변경과 견준다. 제안에 없던 범위 확대는 이 답으로 승인됐다고 보지 않는다.\n\n'+text)
+ def said(self,n,text): return (f'사용자 원문 {n}',text.strip())
+ def file(self,name,text):
+  path=self.root/name;path.write_text(text);return str(path)
+ def prepare(self,*args):
+  return subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--output',str(self.req),*args],cwd=self.repo,text=True,capture_output=True)
 
- def test_review_without_proposal_gets_no_proposal_instruction(self):
-  reply=self.root/'reply.txt';reply.write_text('추천대로 해주세요.')
-  run=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),'--request',str(reply),'--output',str(self.req)],
-                     cwd=self.repo,text=True,capture_output=True,check=True)
-  prompt=Path(json.loads(run.stdout)['prompt_file']).read_text()
-  self.assertEqual(prompt.split('## 사용자 원문 2')[0].split('## 사용자 원문 1\n')[1].strip(),self.req.read_text().strip())
-  self.assertNotIn('제안 원문',prompt.split('## 필수 조건')[0])
+ def test_direct_review_shows_each_proposal_before_its_reply(self):
+  turns=['--request',self.file('q1','첫 요청'),'--request',self.file('q2','이 질문은?'),'--request',self.file('q3','진행해주세요.'),'--request',self.file('q4','진행해주세요.')]
+  said=[self.said(n,t) for n,t in enumerate(['첫 요청','이 질문은?','진행해주세요.','진행해주세요.'],1)]
+  three,four='3='+self.file('o3','모바일만 권합니다.\n인쇄는 보류합니다.'),'4='+self.file('o4','내보내기도 권합니다.')
+  for given,expected in [
+    ([],said),
+    (['--proposal',four,'--proposal',three],said[:2]+[self.offered(3,'모바일만 권합니다.\n인쇄는 보류합니다.'),said[2],self.offered(4,'내보내기도 권합니다.'),said[3]]),
+  ]:
+   run=self.prepare(*turns,*given);self.assertEqual(run.returncode,0,run.stderr)
+   prepared=json.loads(run.stdout)
+   self.assertEqual(self.conversation(Path(prepared['prompt_file']).read_text()),expected)
+  self.file('o3','인쇄도 권합니다.')
+  self.assertEqual(self.pass_all(prepared)['completion'],'unverified')
+  blank=self.file('blank',' \n')
+  for bad in [['--proposal',three,'--proposal',three],['--proposal','1='+str(self.root/'o4')],['--proposal','5='+str(self.root/'o4')],['--proposal','x='+str(self.root/'o4')],['--proposal','3='],['--proposal','3='+blank],['--proposal']]:
+   with self.subTest(bad=bad): self.assertNotEqual(self.prepare(*turns,*bad).returncode,0)
 
- def test_record_replays_prior_proposal_not_later_file(self):
-  self.assertEqual(self.record()[0],0)
-  self.req.write_text('그렇게 진행해 주세요.')
-  offer=self.root/'offer.txt'
-  before='배송만 권합니다.\n선물 포장은 보류합니다.'
-  offer.write_text(before)
-  observation=self.root/'observation.txt'
-  observation.write_text('포장도 느립니다.')
-  self.data['requirements'][0]['source']=[1,2]
+ def test_recorded_proposal_stays_with_its_reply(self):
+  offer=self.file('offer','배송만 권합니다.\n선물 포장은 보류합니다.')
   self.plan.write_text(json.dumps(self.data))
-  rc,r=self.runwork('record','--request',str(self.req),'--evidence',str(observation),'--proposal',str(offer),'--plan',str(self.plan))
-  self.assertEqual(rc,0,r)
-  offer.write_text('선물 포장도 포함합니다.')
-  self.assertEqual(self.runwork('check')[1]['check'],'PASS')
-  rc,r=self.runwork('review')
-  self.assertEqual(rc,0,r)
-  prompt=Path(r['prompt_file']).read_text()
-  for line in before.splitlines(): self.assertEqual(prompt.count(line),1)  # 증거 묶음(JSON)에서는 줄바꿈이 바뀌므로 줄마다 센다
-  self.assertLess(prompt.index(before),prompt.index('## 사용자 원문 2'))
-  self.assertIn(observation.read_text(),prompt)
-  self.assertNotIn(observation.read_text(),prompt.split('## 사용자 원문 2')[0])
-  self.assertNotIn(offer.read_text(),prompt)
-  self.assertNotIn('## 사용자 원문 3',prompt)
-  self.assertNotEqual(self.runwork('record','--proposal',str(offer),'--request',str(self.req),'--request',str(self.req))[0],0)
-  offer.write_text(' \n')
-  sources=len(self.runwork('check')[1].get('sources') or [])
-  self.assertNotEqual(self.runwork('record','--proposal',str(offer),'--request',str(self.req))[0],0)
-  self.assertEqual(len(self.runwork('check')[1].get('sources') or []),sources)
-
- def test_no_silent_replacement_of_proposal(self):
+  start=['--request',str(self.req),'--plan',str(self.plan)]
+  self.assertNotEqual(self.runwork('record','--proposal',offer,*start)[0],0)  # 앞선 요청이 없으면 가리킬 제안도 없다
   self.assertEqual(self.record()[0],0)
-  cmd=['python3',str(TOOL),'record',str(self.work),'--request',str(self.req),
-       '--proposal',str(self.req),'--proposal',str(self.plan)]
-  self.assertNotEqual(subprocess.run(cmd,cwd=self.repo,capture_output=True).returncode,0)
-
- def test_identical_replies_do_not_swap_proposals(self):
-  args=['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req)]
-  for n,text in enumerate(('모바일만 변경','내보내기도 변경'),2):
-   reply=self.root/f'answer{n}';reply.write_text('진행해주세요.')
-   proposal=self.root/f'proposal{n}';proposal.write_text(text)
-   args.extend(['--request',str(reply),'--proposal',f'{n}={proposal}'])
-  r=subprocess.run(args+['--output',str(self.req)],cwd=self.repo,text=True,capture_output=True,check=True)
-  prompt=Path(json.loads(r.stdout)['prompt_file']).read_text()
-  positions=[prompt.index(word) for word in ('## 사용자 원문 1','모바일만 변경','## 사용자 원문 2','내보내기도 변경','## 사용자 원문 3')]
-  self.assertEqual(positions,sorted(positions))
-  self.assertEqual(prompt.count('진행해주세요.'),2)
+  self.assertEqual(self.runwork('record','--request',self.file('q2','이 질문은?'))[0],0)
+  self.data['requirements'][0]['source']=[1,2,3];self.plan.write_text(json.dumps(self.data))
+  reply=self.file('q3','그렇게 진행해 주세요.')
+  rc,r=self.runwork('record','--request',reply,'--proposal',offer,'--evidence',self.file('seen','포장도 느립니다.'),'--plan',str(self.plan))
+  self.assertEqual(rc,0,r)
+  journal=(self.work/'journal.jsonl').read_bytes()
+  for bad in [['--request',reply,'--proposal',self.file('blank',' \n')],['--request',reply,'--request',reply,'--proposal',offer],['--proposal',offer]]:
+   with self.subTest(bad=bad): self.assertNotEqual(self.runwork('record',*bad)[0],0)
+  twice=subprocess.run(['python3',str(TOOL),'record',str(self.work),'--request',reply,'--proposal',offer,'--proposal',reply],cwd=self.repo,capture_output=True)
+  self.assertNotEqual(twice.returncode,0)
+  self.assertEqual((self.work/'journal.jsonl').read_bytes(),journal)  # 거절한 제안은 기록에 남지 않는다
+  self.file('offer','선물 포장도 포함합니다.')
+  self.assertEqual(self.runwork('check')[1]['check'],'PASS')
+  rc,r=self.runwork('review');self.assertEqual(rc,0,r)
+  prompt=Path(r['prompt_file']).read_text()
+  self.assertEqual(self.conversation(prompt),[self.said(1,self.req.read_text()),self.said(2,'이 질문은?'),self.offered(3,'배송만 권합니다.\n선물 포장은 보류합니다.'),self.said(3,'그렇게 진행해 주세요.')])
+  for text in ('배송만 권합니다.','선물 포장은 보류합니다.','포장도 느립니다.'): self.assertEqual(prompt.count(text),1,text)
+  self.assertNotIn('선물 포장도 포함합니다.',prompt)
 
  def test_claimed_pass_cannot_hide_missed_check(self):
   self.record();self.runwork('check')
