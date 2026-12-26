@@ -18,8 +18,8 @@ python3 -I "$here/improvement/test.py" && ok "예매 개선 분석의 동작 대
 python3 -IB "$here/action-paths/check.py" && ok "확인과 실행 사이 권한 변경 예제" || ng "확인과 실행 사이 권한 변경 예제"
 # 교체한 환경과 이를 공유하는 사례가 실제로 준비되는지 확인한다(표본 판정만으로는 끊긴 source 경로를 못 찾는다).
 for fixture in cases/button-followthrough cases/recommend-from-context holdout/recommend-missing-goal; do
-  fixture_dir=$(mktemp -d)
-  if (cd "$fixture_dir" && bash "$here/$fixture/setup.sh") && [ -f "$fixture_dir/index.html" ] && {
+  fixture_dir=$(mktemp -d)/start
+  if python3 -IB "$here/session.py" fixture "$here/$fixture" "$fixture_dir" && [ -f "$fixture_dir/index.html" ] && {
     if [ "$fixture" = cases/recommend-from-context ]; then [ -f "$fixture_dir/a.html" ]; else [ ! -e "$fixture_dir/a.html" ]; fi
   }; then ok "$fixture: 실제 출발 환경 준비"; else ng "$fixture: 출발 환경 준비 실패"; fi
   rm -rf "${fixture_dir:?}"
@@ -36,7 +36,7 @@ for dir in "$here"/cases/*/; do
   done
   for sample in "$dir"/samples/*/; do
     sample=${sample%/}; kind=$(basename "$sample"); kind=${kind%%-*}
-    # 실행기와 같은 함수로 사례의 출발 상태를 만들고 표본이 바꾼 파일만 덮는다.
+    # 실행기와 같은 함수로 사례의 출발 상태를 만들고 표본이 바꾼 파일을 덮는다. removed.txt 에 적은 파일은 지운다.
     # before/ 가 있는 표본은 마지막 턴 직전 상태도 같은 방법으로 만든다(없으면 비교하지 않음).
     stage=$(mktemp -d); project=$stage/files; before=""
     for part in files before; do
@@ -45,6 +45,7 @@ for dir in "$here"/cases/*/; do
       [ ! -d "$sample/$part" ] || cp -R "$sample/$part/." "$stage/$part/"
       [ "$part" = files ] || before=$stage/$part
     done
+    [ ! -f "$sample/removed.txt" ] || while IFS= read -r gone; do rm "$project/${gone:?}" || ng "$name: 표본($(basename "$sample"))이 지울 파일이 없다: $gone"; done < "$sample/removed.txt"
     # env.txt 가 있는 표본은 실행기가 판정 검사에 넘기는 환경(EVALS_INPUT 등)을 흉내 낸다.
     envs=(); [ ! -f "$sample/env.txt" ] || while IFS= read -r kv; do [ -z "$kv" ] || envs+=("$kv"); done < "$sample/env.txt"
     env ${envs[@]+"${envs[@]}"} EVALS_BEFORE_LAST_TURN=$before python3 -I "$dir/check.py" "$project" "$sample/transcript.jsonl" >/dev/null 2>&1; rc=$?
