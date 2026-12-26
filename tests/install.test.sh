@@ -39,7 +39,7 @@ if install "$t" \
   && grep -qxF "$begin" "$t/AGENTS.md"; then ok "fresh install"; else ng "fresh install"; fi
 
 # 개인 설치본이 없는 환경에서도 같은 버전의 진입점과 내부 역할을 열 수 있어야 한다.
-for role in wf wf-design wf-improve wf-review; do
+for role in wf wf-define wf-design wf-improve wf-review; do
   skill=".agents/skills/$role/SKILL.md"
   if cmp -s "$kit/$skill" "$t/$skill" && grep -qxF "name: $role" "$t/$skill"; then
     ok "installed role $role"

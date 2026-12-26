@@ -566,6 +566,21 @@ sys.exit(work.main())
   prompt=Path(r['prompt_file']).read_text()
   self.assertIn(str(frozen/'.agents/skills/wf-review/SKILL.md'),prompt)
   self.assertNotIn('설치 키트가 없으면',prompt)
+ def test_pinned_v6_target_uses_the_file_that_owns_its_reviewer_rules(self):
+  # v6까지는 검토자 기준이 wf-verify 에 있었고, v6에는 그 절이 없는 wf-review 도 함께 있다.
+  (self.repo/'.gitignore').write_text('.agents/\n')
+  for role,text in [('wf-verify','## 검토자 기준\n고정판 기준'),('wf-review','검토 요청을 받는 역할')]:
+   f=self.repo/'.agents/skills'/role/'SKILL.md';f.parent.mkdir(parents=True);f.write_text(text)
+  (self.repo/'.agents/agent-workflow-kit.version').write_text('team-v6')
+  self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
+  frozen=Path(r['target_dir'])/'app/.agents/skills'
+  prompt=Path(r['prompt_file']).read_text()
+  self.assertIn(str(frozen/'wf-verify/SKILL.md')+' 「검토자 기준」',prompt)
+  self.assertNotIn(str(frozen/'wf-review/SKILL.md'),prompt)
+  self.assertIn('고정판 기준',(frozen/'wf-verify/SKILL.md').read_text())
+  (self.repo/'.agents/skills/wf-verify/SKILL.md').write_text('## 검토자 기준\n바뀐 기준')
+  answer=self.root/'answer.txt';answer.write_text(self.review_answer('변경 전 기준으로 대조'))
+  rc,result=self.runwork('review','--answer',str(answer));self.assertEqual(result['completion'],'unverified')
  def test_linked_rule_directory_is_frozen_without_writing_source(self):
   outside=self.root/'shared-rules';rules=outside/'skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True)
   rules.write_text('共有 검토 기준');(outside/'agent-workflow-kit.version').write_text('team-shared')

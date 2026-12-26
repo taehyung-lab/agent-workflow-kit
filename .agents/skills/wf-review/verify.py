@@ -49,7 +49,8 @@ NOT_DONE = 6  # 검토 판정(ok)은 났지만 완료가 아니다: waiting-user
 DIFF_LIMIT = 60000  # 이보다 큰 변경은 잘라 넣지 않고 전체 근거 파일로 전달한다
 HARNESS_PATHS = (".claude", ".codex")  # 하네스 설정(저장소 맨 위). 제품이 아니라 비교하지 않는다
 KIT_VERSION_FILE = ".agents/agent-workflow-kit.version"  # 있으면 키트가 설치된 저장소다
-REVIEW_RULE_FILES = ("AGENTS.md", KIT_VERSION_FILE, ".agents/skills/wf-review/SKILL.md")
+REVIEWER_RULES = (".agents/skills/wf-verify/SKILL.md", ".agents/skills/wf-review/SKILL.md")  # 「검토자 기준」의 자리. v6 까지 고정한 대상은 wf-verify 에 있고, v7 부터 wf-review 하나다
+REVIEW_RULE_FILES = ("AGENTS.md", KIT_VERSION_FILE, *REVIEWER_RULES)
 KIT_REGION = ("<!-- agent-workflow-kit:begin -->", "<!-- agent-workflow-kit:end -->")  # AGENTS.md 의 키트 표시 영역
 
 
@@ -476,6 +477,11 @@ def products_print(roots, multi):
     return h.hexdigest()
 
 
+def reviewer_rules(root):
+    """대상이 고정한 키트에서 「검토자 기준」이 있는 파일. 없으면 지금 버전의 자리를 가리킨다."""
+    return next((p for p in (Path(root, rel) for rel in REVIEWER_RULES) if p.is_file()), Path(root, REVIEWER_RULES[-1]))
+
+
 def freeze(root, dest):
     """판정 대상 버전을 복사본으로 고정하고 커밋한다. 적용 기준 파일은 Git 무시 여부와 관계없이 보존하고, 무시된 빌드 산출물 등은 복사하지 않는다."""
     dest.mkdir(parents=True)
@@ -574,7 +580,7 @@ def prompt_text(requests, conditions, required, criteria, note, target, change, 
     scope = '여러 저장소 작업이다. 내부 검토 뒤 저장소를 잇는 요구도 대조한다.' if len(folders) > 1 else '단일 저장소 작업이다.'
     parts.append(f"\n\n## 판정 기준\n{scope} 기록 형식과 관계없이 내부 검토는 각 대상의 기준을 따른다.\n")
     for name, folder in folders:
-        local_rules = folder / '.agents/skills/wf-review/SKILL.md'
+        local_rules = reviewer_rules(folder)
         installed = (folder / KIT_VERSION_FILE).is_file()
         rules = local_rules if installed or local_rules.is_file() else Path(__file__).resolve().with_name('SKILL.md')
         project_rules = str(folder / 'AGENTS.md') if installed or (folder / 'AGENTS.md').is_file() else '별도 AGENTS.md 없음(요청과 대상 README의 프로젝트 계약)'
@@ -1126,7 +1132,7 @@ def prepare_review(args, record_path=None):
             path = target_root / rel
             if path.is_file():
                 inputs.read(path, 'review-rules')
-        if not (target_root / KIT_VERSION_FILE).is_file() and not (target_root / '.agents/skills/wf-review/SKILL.md').is_file():
+        if not (target_root / KIT_VERSION_FILE).is_file() and not reviewer_rules(target_root).is_file():
             inputs.read(Path(__file__).resolve().with_name('SKILL.md'), 'review-rules')
     # 대표 기록은 자체 요구만 쓴다. 직접 검토는 해당 작업의 이전 표를 우선한다.
     local_table = None
