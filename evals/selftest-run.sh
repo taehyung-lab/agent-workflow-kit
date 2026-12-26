@@ -10,7 +10,7 @@ kitdir=$(cd -- "$here/.." && pwd -P)
 REF=$(git -C "$kitdir" rev-parse HEAD)
 python3 -I "$kitdir/tests/document-links.test.py" && ok "문서 경로와 제목 연결" || ng "문서 경로와 제목 연결"
 python3 -I "$kitdir/tests/selftest-snapshot.test.py" && ok "전체 시험 고정본 격리" || ng "전체 시험 고정본 격리"
-python3 -I "$kitdir/tests/workflow.test.py" && ok "설치 지도와 역할별 종료" || ng "설치 지도와 역할별 종료"
+python3 -I "$kitdir/tests/workflow.test.py" && ok "wf 역할별 담당과 종료" || ng "wf 역할별 담당과 종료"
 python3 -I "$here/whole-flow/test_coverage.py" && ok "요청 조건과 비교 채점" || ng "요청 조건과 비교 채점"
 python3 -I "$here/whole-flow/test_followup.py" && ok "되묻기 갈래와 대화 집계" || ng "되묻기 갈래와 대화 집계"
 python3 -I "$here/room-changes/test.py" && ok "회의실 연속 변경과 잘못된 사본" || ng "회의실 연속 변경"
