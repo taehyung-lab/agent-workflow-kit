@@ -22,10 +22,10 @@ for f in sorted((KIT / ".agents/skills").rglob("*")):
     if f.is_file() and f.suffix in (".md", ".txt"):
         installed[f.relative_to(KIT).as_posix()] = f.read_text(encoding="utf-8")
 # 검토자 지시문도 모델이 읽는 설치 글이다
-verify = (KIT / ".agents/skills/wf-verify/verify.py").read_text(encoding="utf-8")
+verify = (KIT / ".agents/skills/wf-review/verify.py").read_text(encoding="utf-8")
 m = re.search(r'VERIFIER_PROMPT = """(.*?)"""', verify, re.S)
 if m:
-    installed["wf-verify/verify.py(검토자 지시문)"] = m.group(1)
+    installed["wf-review/verify.py(검토자 지시문)"] = m.group(1)
 for name, text in installed.items():
     for w in words:
         if w in text:

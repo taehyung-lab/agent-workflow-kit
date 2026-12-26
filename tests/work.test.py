@@ -1,7 +1,7 @@
 """작업 기록의 공개 명령으로 원문·검사·증거 만료를 확인한다."""
-import json, subprocess, tempfile, unittest
+import json, os, subprocess, tempfile, unittest
 from pathlib import Path
-TOOL = Path(__file__).resolve().parents[1] / '.agents/skills/wf-verify/work.py'
+TOOL = Path(__file__).resolve().parents[1] / '.agents/skills/wf-review/work.py'
 class WorkTest(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -88,6 +88,12 @@ class WorkTest(unittest.TestCase):
  def finish_direct(self,review,answer):
   return subprocess.run(['python3',str(TOOL.with_name('verify.py')),'finish','--round',review['kept'],'--check','PASS'],
                         cwd=self.repo,input=json.dumps(answer),capture_output=True,text=True)
+
+ def test_round_folder_given_as_relative_path_is_the_same_round(self):
+  review=self.prepare_direct()
+  review['kept']=os.path.relpath(review['kept'],Path(self.repo).resolve())
+  done=self.finish_direct(review,{'verdict':'OK','conditions':[{'id':'TV1','result':'충족','evidence':'같은 결과'}]})
+  self.assertIn('"state": "ok"',done.stdout)
 
  def test_direct_review_needs_recheck_and_new_request_starts_clean(self):
   first=self.prepare_direct()
@@ -505,18 +511,18 @@ sys.exit(work.main())
    rc,r=self.runwork(*args);self.assertEqual(r['completion'],'unverified',r)
  def test_single_target_uses_its_own_review_rules(self):
   (self.repo/'AGENTS.md').write_text('대상 고정 규칙')
-  rules=self.repo/'.agents/skills/wf-verify/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('대상 검토자 기준')
+  rules=self.repo/'.agents/skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('대상 검토자 기준')
   self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
   frozen=Path(r['target_dir'])/'app'
   prompt=Path(r['prompt_file']).read_text()
   self.assertIn(str(frozen/'AGENTS.md'),prompt)
-  self.assertIn(str(frozen/'.agents/skills/wf-verify/SKILL.md'),prompt)
+  self.assertIn(str(frozen/'.agents/skills/wf-review/SKILL.md'),prompt)
   self.assertNotIn('여러 저장소 작업이다',prompt)
   self.assertNotIn('그 폴더의 것을 쓰지 않는다',prompt)
   direct=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),'--output',str(self.req)],cwd=self.repo,text=True,capture_output=True)
   self.assertEqual(direct.returncode,0,direct.stderr+direct.stdout)
   prepared=json.loads(direct.stdout);direct_prompt=Path(prepared['prompt_file']).read_text()
-  self.assertIn(str(Path(prepared['target_dir'])/'.agents/skills/wf-verify/SKILL.md'),direct_prompt)
+  self.assertIn(str(Path(prepared['target_dir'])/'.agents/skills/wf-review/SKILL.md'),direct_prompt)
   self.assertIn('단일 저장소 작업이다',direct_prompt)
  def test_target_review_cannot_be_omitted_or_failed(self):
   self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
@@ -538,37 +544,52 @@ sys.exit(work.main())
   for root,version in [(self.repo,'team-v1'),(second,'team-v2')]:
    (root/'.agents').mkdir();(root/'.agents/agent-workflow-kit.version').write_text(version)
    (root/'AGENTS.md').write_text('프로젝트 규칙 '+version)
-   rules=root/'.agents/skills/wf-verify/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('검토 기준 '+version)
+   rules=root/'.agents/skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('검토 기준 '+version)
   self.data['targets'].append({'name':'other','path':str(second),'base':self.data['targets'][0]['base']})
   self.data['checks'].append({'id':'C2','target':'other','requirements':['R1'],'argv':['python3','-c','print("other")']})
   self.record();(second/'app.txt').write_text('after');self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
   prompt=Path(r['prompt_file']).read_text();self.assertIn('other',prompt);self.assertIn('+after',prompt)
   for name in ['app','other']:
-   self.assertIn(str(Path(r['target_dir'])/name/'.agents/skills/wf-verify/SKILL.md'),prompt)
+   self.assertIn(str(Path(r['target_dir'])/name/'.agents/skills/wf-review/SKILL.md'),prompt)
   self.assertEqual(set(self.required),{'R1','TV1','TV2'})
   self.assertEqual((self.repo/'.agents/agent-workflow-kit.version').read_text(),'team-v1')
   self.assertEqual((second/'.agents/agent-workflow-kit.version').read_text(),'team-v2')
   (second/'app.txt').write_text('later');rc,r=self.runwork('review');self.assertEqual(r['completion'],'unverified')
  def test_ignored_pinned_rules_are_frozen_and_used(self):
   (self.repo/'.gitignore').write_text('.agents/\n')
-  rules=self.repo/'.agents/skills/wf-verify/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('별도 역할의 검토가 필수')
+  rules=self.repo/'.agents/skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True);rules.write_text('별도 역할의 검토가 필수')
   (self.repo/'.agents/agent-workflow-kit.version').write_text('team-old')
   self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
   frozen=Path(r['target_dir'])/'app'
   self.assertEqual((frozen/'.agents/agent-workflow-kit.version').read_text(),'team-old')
-  self.assertEqual((frozen/'.agents/skills/wf-verify/SKILL.md').read_text(),rules.read_text())
+  self.assertEqual((frozen/'.agents/skills/wf-review/SKILL.md').read_text(),rules.read_text())
   prompt=Path(r['prompt_file']).read_text()
-  self.assertIn(str(frozen/'.agents/skills/wf-verify/SKILL.md'),prompt)
+  self.assertIn(str(frozen/'.agents/skills/wf-review/SKILL.md'),prompt)
   self.assertNotIn('설치 키트가 없으면',prompt)
+ def test_pinned_v6_target_uses_the_file_that_owns_its_reviewer_rules(self):
+  # v6까지는 검토자 기준이 wf-verify 에 있었고, v6에는 그 절이 없는 wf-review 도 함께 있다.
+  (self.repo/'.gitignore').write_text('.agents/\n')
+  for role,text in [('wf-verify','## 검토자 기준\n고정판 기준'),('wf-review','검토 요청을 받는 역할')]:
+   f=self.repo/'.agents/skills'/role/'SKILL.md';f.parent.mkdir(parents=True);f.write_text(text)
+  (self.repo/'.agents/agent-workflow-kit.version').write_text('team-v6')
+  self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
+  frozen=Path(r['target_dir'])/'app/.agents/skills'
+  prompt=Path(r['prompt_file']).read_text()
+  self.assertIn(str(frozen/'wf-verify/SKILL.md')+' 「검토자 기준」',prompt)
+  self.assertNotIn(str(frozen/'wf-review/SKILL.md'),prompt)
+  self.assertIn('고정판 기준',(frozen/'wf-verify/SKILL.md').read_text())
+  (self.repo/'.agents/skills/wf-verify/SKILL.md').write_text('## 검토자 기준\n바뀐 기준')
+  answer=self.root/'answer.txt';answer.write_text(self.review_answer('변경 전 기준으로 대조'))
+  rc,result=self.runwork('review','--answer',str(answer));self.assertEqual(result['completion'],'unverified')
  def test_linked_rule_directory_is_frozen_without_writing_source(self):
-  outside=self.root/'shared-rules';rules=outside/'skills/wf-verify/SKILL.md';rules.parent.mkdir(parents=True)
+  outside=self.root/'shared-rules';rules=outside/'skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True)
   rules.write_text('共有 검토 기준');(outside/'agent-workflow-kit.version').write_text('team-shared')
   (self.repo/'.agents').symlink_to(outside,target_is_directory=True)
   self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
   frozen=Path(r['target_dir'])/'app/.agents'
   self.assertFalse(frozen.is_symlink())
-  self.assertEqual((frozen/'skills/wf-verify/SKILL.md').read_text(),rules.read_text())
-  (frozen/'skills/wf-verify/SKILL.md').write_text('검토 사본만 변경')
+  self.assertEqual((frozen/'skills/wf-review/SKILL.md').read_text(),rules.read_text())
+  (frozen/'skills/wf-review/SKILL.md').write_text('검토 사본만 변경')
   self.assertEqual(rules.read_text(),'共有 검토 기준')
  def test_direct_review_also_requires_internal_review(self):
   prepared=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),'--output',str(self.req)],cwd=self.repo,text=True,capture_output=True)
@@ -579,7 +600,7 @@ sys.exit(work.main())
   finish=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'finish','--round',r['kept'],'--check','PASS'],cwd=self.repo,input=answer,text=True,capture_output=True)
   self.assertEqual(json.loads(finish.stdout)['completion'],'unverified')
  def test_pinned_review_rules_change_expires_evidence(self):
-  rules=self.repo/'.agents/skills/wf-verify/SKILL.md';rules.parent.mkdir(parents=True)
+  rules=self.repo/'.agents/skills/wf-review/SKILL.md';rules.parent.mkdir(parents=True)
   rules.write_text('현재 대상 검토 기준');(self.repo/'.agents/agent-workflow-kit.version').write_text('team-v1')
   self.record();self.runwork('check');rc,r=self.runwork('review');self.assertEqual(rc,0,r)
   rules.write_text('바뀐 대상 검토 기준')

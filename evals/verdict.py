@@ -6,7 +6,7 @@ session.py review가 같은 공개 prepare/finish 명령으로 담당한다.
 import importlib.util, json, re, subprocess, tempfile
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("awk_verify", Path(__file__).resolve().parents[1] / ".agents/skills/wf-verify/verify.py")
+_spec = importlib.util.spec_from_file_location("awk_verify", Path(__file__).resolve().parents[1] / ".agents/skills/wf-review/verify.py")
 _verify = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_verify)
 last_json, judge, completion, ids, EXIT = _verify.last_json, _verify.judge, _verify.completion, _verify.ids, _verify.EXIT

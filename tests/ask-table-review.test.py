@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-VERIFY = Path(__file__).resolve().parent.parent / ".agents/skills/wf-verify/verify.py"
+VERIFY = Path(__file__).resolve().parent.parent / ".agents/skills/wf-review/verify.py"
 
 REQUEST = "3차인증카드 규칙도 1.5와 같게 넣어주세요."
 QUESTION = "이름만 고쳐 저장할 때 조회도 보낼까요?"

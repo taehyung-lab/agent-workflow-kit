@@ -6,7 +6,7 @@
 
 ## 같은 조건으로 모델 비교
 
-각 실행마다 새 폴더에 `fixture/`를 복사하고 `orders.py`는 `check.source(keep_open)`의 반환값으로 교체한다. 정상본은 False, 결함 사본은 True를 전달한다. 같은 판의 `wf-verify/verify.py`에 있는 VERIFIER_PROMPT와 검토자 기준을 사용한다. 다음 원문과 조건을 두 사본에 똑같이 제공한다.
+각 실행마다 새 폴더에 `fixture/`를 복사하고 `orders.py`는 `check.source(keep_open)`의 반환값으로 교체한다. 정상본은 False, 결함 사본은 True를 전달한다. 같은 판의 `wf-review/verify.py`(v6까지는 `wf-verify/verify.py`)에 있는 VERIFIER_PROMPT와 검토자 기준을 사용한다. 다음 원문과 조건을 두 사본에 똑같이 제공한다.
 
 > 주문 취소 화면에서 권한 거절 뒤에는 취소 요청이 나가지 않게 해 주세요. 기존 취소와 재시도는 유지해 주세요.
 

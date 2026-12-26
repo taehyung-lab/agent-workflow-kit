@@ -1,14 +1,14 @@
 """요구 기록 검사와 독립 검토 도구. 검토자는 띄우지 않는다(하네스의 하위 에이전트가 검토자다).
 
-  python3 .agents/skills/wf-verify/verify.py record --map work/<작업명>/work.md
+  python3 .agents/skills/wf-review/verify.py record --map work/<작업명>/work.md
         작업 지도의 요청 원문·요구 기록의 형식과 의존 관계만 검사한다. 종료 0은 기록 형식이 맞다는 뜻이며 전체 완료 판정은 내지 않는다.
-  python3 .agents/skills/wf-verify/verify.py prepare --map work/<작업명>/work.md [--request <파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
-  python3 .agents/skills/wf-verify/verify.py prepare --request <요청 원문 파일> [--request <뒤 메시지 파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
+  python3 .agents/skills/wf-review/verify.py prepare --map work/<작업명>/work.md [--request <파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
+  python3 .agents/skills/wf-review/verify.py prepare --request <요청 원문 파일> [--request <뒤 메시지 파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
         독립 검토 입력을 고정해 묶는다. --conditions: 사용자·평가자가 따로 정한 필수 조건 파일(줄 머리·표 첫 칸의 ID 가 필수 조건이 된다). --output: 답·보고서·실행 기록을 판정 대상으로(분석·설계·질문만 한 작업, 또는 기준이 구현자의 실행·보고를 묻는 작업)
-  python3 .agents/skills/wf-verify/verify.py finish --round <prepare 가 낸 kept 폴더> --check <PASS|FAIL|REVIEW> < 검토자의-마지막-답
+  python3 .agents/skills/wf-review/verify.py finish --round <prepare 가 낸 kept 폴더> --check <PASS|FAIL|REVIEW> < 검토자의-마지막-답
         (--check: 구현자가 직접 실행한 검사의 결과. 없으면 가정하지 않고 전체 완료를 미확인으로 낸다)
 
-언제: record 는 작업 지도를 쓰는 작업, prepare·finish 는 wf-verify 단계가 독립 검토를 받을 때(사용자 요구·검사 기준 약화는 필수). 사용법은 wf-verify/SKILL.md.
+언제: record 는 작업 지도를 쓰는 작업, prepare·finish 는 wf-review 단계가 독립 검토를 받을 때(사용자 요구·검사 기준 약화는 필수). 사용법은 wf-review/SKILL.md.
 
 prepare 가 넘기는 것(구현자가 고르지 않는다): 요청 원문(작업 지도 `## 기준` 의 `요청 원문` 항목, 또는 --request 파일에 사용자 글 그대로),
 지도가 있으면 그 `## 기준`과 `## 맥락`(맥락 봉투: 대상·근거 용도·시나리오·결정), 맥락 도구(wf-context/context.py)가 관찰한 대상 저장소 정보,
@@ -49,7 +49,8 @@ NOT_DONE = 6  # 검토 판정(ok)은 났지만 완료가 아니다: waiting-user
 DIFF_LIMIT = 60000  # 이보다 큰 변경은 잘라 넣지 않고 전체 근거 파일로 전달한다
 HARNESS_PATHS = (".claude", ".codex")  # 하네스 설정(저장소 맨 위). 제품이 아니라 비교하지 않는다
 KIT_VERSION_FILE = ".agents/agent-workflow-kit.version"  # 있으면 키트가 설치된 저장소다
-REVIEW_RULE_FILES = ("AGENTS.md", KIT_VERSION_FILE, ".agents/skills/wf-verify/SKILL.md")
+REVIEWER_RULES = (".agents/skills/wf-verify/SKILL.md", ".agents/skills/wf-review/SKILL.md")  # 「검토자 기준」의 자리. v6 까지 고정한 대상은 wf-verify 에 있고, v7 부터 wf-review 하나다
+REVIEW_RULE_FILES = ("AGENTS.md", KIT_VERSION_FILE, *REVIEWER_RULES)
 KIT_REGION = ("<!-- agent-workflow-kit:begin -->", "<!-- agent-workflow-kit:end -->")  # AGENTS.md 의 키트 표시 영역
 
 
@@ -476,6 +477,11 @@ def products_print(roots, multi):
     return h.hexdigest()
 
 
+def reviewer_rules(root):
+    """대상이 고정한 키트에서 「검토자 기준」이 있는 파일. 없으면 지금 버전의 자리를 가리킨다."""
+    return next((p for p in (Path(root, rel) for rel in REVIEWER_RULES) if p.is_file()), Path(root, REVIEWER_RULES[-1]))
+
+
 def freeze(root, dest):
     """판정 대상 버전을 복사본으로 고정하고 커밋한다. 적용 기준 파일은 Git 무시 여부와 관계없이 보존하고, 무시된 빌드 산출물 등은 복사하지 않는다."""
     dest.mkdir(parents=True)
@@ -574,7 +580,7 @@ def prompt_text(requests, conditions, required, criteria, note, target, change, 
     scope = '여러 저장소 작업이다. 내부 검토 뒤 저장소를 잇는 요구도 대조한다.' if len(folders) > 1 else '단일 저장소 작업이다.'
     parts.append(f"\n\n## 판정 기준\n{scope} 기록 형식과 관계없이 내부 검토는 각 대상의 기준을 따른다.\n")
     for name, folder in folders:
-        local_rules = folder / '.agents/skills/wf-verify/SKILL.md'
+        local_rules = reviewer_rules(folder)
         installed = (folder / KIT_VERSION_FILE).is_file()
         rules = local_rules if installed or local_rules.is_file() else Path(__file__).resolve().with_name('SKILL.md')
         project_rules = str(folder / 'AGENTS.md') if installed or (folder / 'AGENTS.md').is_file() else '별도 AGENTS.md 없음(요청과 대상 README의 프로젝트 계약)'
@@ -1000,7 +1006,7 @@ class ReviewHistory:
         self.data["prepared"] = [p for p in self.data["prepared"] if not self.same_work(p["work"], work)] + [{"work": work, "kept": kept}]
 
     def is_latest(self, kept):
-        return any(p["kept"] == kept for p in self.data["prepared"])
+        return any(Path(p["kept"]).resolve() == Path(kept).resolve() for p in self.data["prepared"])  # 회차 폴더를 상대 경로로 넘겨도 같은 회차다
 
     def record(self, work, kept, answer, given, settle, reproducible):
         """검토 답을 이력에 반영한다. given: 이번 검토에 넘긴 {조건 ID: 문제 번호}. settle: 현재 대상을 본 최신 검토라 해소를 인정하는가.
@@ -1126,7 +1132,7 @@ def prepare_review(args, record_path=None):
             path = target_root / rel
             if path.is_file():
                 inputs.read(path, 'review-rules')
-        if not (target_root / KIT_VERSION_FILE).is_file() and not (target_root / '.agents/skills/wf-verify/SKILL.md').is_file():
+        if not (target_root / KIT_VERSION_FILE).is_file() and not reviewer_rules(target_root).is_file():
             inputs.read(Path(__file__).resolve().with_name('SKILL.md'), 'review-rules')
     # 대표 기록은 자체 요구만 쓴다. 직접 검토는 해당 작업의 이전 표를 우선한다.
     local_table = None

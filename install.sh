@@ -74,7 +74,7 @@ global_skills() (
     done
   fi
   # 개인 홈의 Claude 링크가 Codex 링크를 경유할 수 있어 바깥 링크부터 확인한다.
-  for name in wf-ask restate improve review; do
+  for name in wf-ask restate improve review wf-build wf-verify; do
     source="$kit_root/.agents/skills/$name"
     for root in .claude/skills .agents/skills; do
       dest="$root/$name"

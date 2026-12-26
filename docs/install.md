@@ -4,11 +4,11 @@
 
 ## 처음 설치하기
 
-Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v6.12.1 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
+Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다. [정식 버전 목록](https://github.com/taehyung-lab/agent-workflow-kit/releases)에서 사용할 태그를 고릅니다. 아래 예시는 v7.0.0 기준입니다. 이미 키트가 있으면 [버전 관리](#버전-관리)로 이동하세요.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v6.12.1 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v7.0.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 ```
 
 ### 개인이 여러 프로젝트에서 쓰기
@@ -58,7 +58,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 
 | 결과 예시 | 적용 기준 | 중앙 키트 갱신 후 |
 | --- | --- | --- |
-| `global v6.12.1` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
+| `global v7.0.0` | 개인 전역 링크가 가리키는 중앙 키트 | 새 세션에서 중앙 버전을 사용합니다. |
 | `project v5.4.0` | 저장소의 `.agents/agent-workflow-kit.version`에 기록한 커밋 | 명시적으로 갱신할 때까지 v5.4.0을 유지합니다. |
 
 버전 뒤에는 실제 커밋이 표시됩니다. 태그가 없으면 커밋으로 구분합니다. 프로젝트 설치가 있으면 그 버전으로 작업합니다. 예를 들어 전역에만 있는 새 명령이 목록에 보여도 예전 프로젝트 단계와 섞지 않습니다. 버전 파일이나 설치 파일이 손상된 경우 원래 설치를 확인합니다.
@@ -70,7 +70,7 @@ bash "$HOME/.agents/kits/agent-workflow-kit/install.sh" --status "$PWD"
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
 git -C "$kit" fetch origin --tags
-git -C "$kit" switch --detach v6.12.1
+git -C "$kit" switch --detach v7.0.0
 bash "$kit/install.sh" --global  # 전역 사용 시에만
 ```
 
@@ -83,6 +83,17 @@ bash "$kit/install.sh" --status "$PWD"
 
 프로젝트 규칙과 고유 스킬이 유지되는지 확인하고 프로젝트 검사를 실행하세요. 갱신만 별도 커밋으로 남기면 문제가 생겼을 때 해당 커밋을 되돌릴 수 있습니다. `--update`는 현재 설치 커밋에서 이어지는 버전만 지원합니다. 저장소를 옮길 때마다 적용 버전을 다시 확인합니다.
 
+### v6에서 넘어오면
+
+v7에서는 직접 부르지 않던 내부 역할 둘을 없앴습니다. 진행 중인 독립 검토가 있으면 v6에서 마친 뒤 갱신하세요.
+
+| v6 | v7 | 달라진 점 |
+| --- | --- | --- |
+| `wf-build` | `$wf` | 구현하고 직접 써 보는 일까지 `$wf`가 맡습니다. |
+| `wf-verify` | `$wf-review` | 독립 검토와 기록 도구가 `.agents/skills/wf-review/`로 옮겨 갔습니다. 이 경로를 부르는 스크립트가 있으면 함께 고치세요. |
+
+나머지 다섯 명령의 이름은 그대로입니다. 전역 설치를 다시 실행하면 없어진 두 링크를 정리합니다.
+
 ### v5에서 넘어오면
 
 v6에서는 8개 스킬을 7개로 정리했습니다. **개선 후보 탐색과 추천을 하나로 합쳤고**, 요구사항을 정하는 일과 구현 방법을 정하는 일은 따로 유지했습니다.
@@ -94,7 +105,7 @@ v6에서는 8개 스킬을 7개로 정리했습니다. **개선 후보 탐색과
 | `$improve`와 `$wf-improve` | `$wf-improve` | 기본은 추천까지입니다. 탐색에서 멈추려면 `$wf-improve 개선 후보와 근거만 찾아줘`라고 요청하세요. |
 | `$review` | `$wf-review` | 이미 작성한 변경을 독립적으로 검토합니다. |
 
-`$wf`는 전체 진행을 맡습니다. 내부 역할인 `wf-build`는 승인한 변경을 구현하고 직접 시험합니다. `wf-verify`는 원래 요청과 실행 결과를 대조해 완료 여부를 판단합니다. [역할별 세부 기준](../README.md#스킬)에서 확인할 수 있습니다.
+`$wf`는 역할을 잇고 구현해 직접 시험합니다. 독립 검토는 `$wf-review`가 맡습니다. [역할별 세부 기준](../README.md#스킬)에서 확인할 수 있습니다.
 
 같은 중앙 폴더에서 [버전을 갱신](#버전-관리)하고 전역 설치를 다시 실행하면 이 키트의 이전 명령 링크를 정리합니다. 이전 이름은 별칭으로 남기지 않습니다. 개인 지침과 자동화에 적은 명령도 갱신하세요. 이전 버전에 고정된 프로젝트에서는 그 버전의 명령을 사용하세요.
 

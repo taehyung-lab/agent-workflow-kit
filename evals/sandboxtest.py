@@ -1,7 +1,7 @@
 """표준 쓰기 경계 시험(모델 없음). selftest.sh 가 부른다.
 
 Codex 의 표준 쓰기 경계(workspace-write, 권한 프로필 :workspace)는 에이전트 셸에서 `.git`·`.agents`·`.codex` 를 읽기 전용으로 둔다.
-에이전트가 셸로 부르는 독립 검토 실행기(wf-verify/verify.py --map)가 그 경계 안에서 동작하고 원래 저장소의 .git 을 쓰지 않는지를
+에이전트가 셸로 부르는 독립 검토 실행기(wf-review/verify.py --map)가 그 경계 안에서 동작하고 원래 저장소의 .git 을 쓰지 않는지를
 실제 `codex sandbox -P :workspace` 로 확인한다. 검토자 하네스는 가짜다.
 
 codex 가 없거나 `codex sandbox` 를 쓸 수 없는 환경은 이 확인을 "미실행"으로 출력하고 종료 코드 3 으로 끝난다(통과로 세지 않는다).
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as t:
         sys.exit(3)
     check("경계 실재: 같은 sandbox 에서 작업 폴더는 쓸 수 있고 .git 은 읽기 전용이다", True)
 
-    verifier = proj / ".agents/skills/wf-verify/verify.py"
+    verifier = proj / ".agents/skills/wf-review/verify.py"
 
     def inbox(*cmd, **extra):  # 에이전트 셸: 표준 쓰기 경계 안
         return sh(*box, *cmd, cwd=proj, env={**env, **extra})
