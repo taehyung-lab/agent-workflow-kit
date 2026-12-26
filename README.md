@@ -21,7 +21,7 @@ Git, Bash, Python 3이 있는 macOS 또는 Linux에서 실행합니다.
 
 ```bash
 kit="$HOME/.agents/kits/agent-workflow-kit"
-git clone --branch v7.0.0 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
+git clone --branch v7.0.1 https://github.com/taehyung-lab/agent-workflow-kit.git "$kit"
 bash "$kit/install.sh" --global
 ```
 
@@ -76,7 +76,7 @@ $wf 예매 목록을 엑셀로 내려받게 해줘. 현재 검색 조건을 유�
 아직 못 하는 것도 있습니다.
 
 - 아무도 말하지 않은 작은 불편(탭을 바꿀 때의 깜빡임 등)은 놓칠 수 있습니다.
-- 7.0.0은 제안에 적지 않은 화면의 모양까지 바꾼 적이 있습니다. 고친 뒤 같은 과제 2회에서는 나오지 않았지만, 다른 업무에서도 막힌다는 근거는 아직 없습니다.
+- 7.0.0은 제안에 적지 않은 화면의 모양까지 바꾼 적이 있습니다. [7.0.1에서 고친 뒤](docs/measurements.md#701에서-확인한-범위) 같은 과제 2회에서는 나오지 않았지만, 다른 업무에서도 막힌다는 근거는 아직 없습니다.
 - 저장소 하나에서 Claude로만 쟀고, 이 과제의 결과를 보며 다듬은 버전입니다. Codex와 처음 보는 업무에서도 같다는 근거는 없습니다.
 
 측정 방법과 전체 결과는 [7.0.0에서 확인한 범위](docs/measurements.md#700에서-확인한-범위)에 있습니다.
