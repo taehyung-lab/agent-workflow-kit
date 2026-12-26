@@ -30,25 +30,28 @@ class WorkflowTest(unittest.TestCase):
         written = good.replace(product + ' | 제품 원문·사용자 결정, 누가 정하는가',
                                '제품 동작을 바꾸기 전 | [README.md](README.md), `docs/AI_RULES.md` | 마감일은 한국 시간 기준. 누가 정하는지는 미확인'
                                ).replace(check, '결과를 확인할 때 | `README.md`, `Makefile` | 검사 `make test`(예시 하나뿐)')
-        for name, text, ok in [
-            ('양식대로', good, True),
-            ('셋째 칸에 명령과 미확인', written, True),
-            ('미확인에 이유', good.replace(risky, risky.replace('미확인', '**미확인** (권한 문서 없음)')), True),
-            ('다른 파일', good.replace('app.py', 'otherapp.py'), False),
-            ('없는 경로', good.replace('app.py', 'src/app.py'), False),
-            ('없는 명령', good.replace('make test', 'make tests'), False),
-            ('다른 명령', good.replace('make test', 'make test-all'), False),
-            ('셋째 칸의 없는 명령', written.replace('make test', 'make test-all'), False),
-            ('제품 칸만 지어냄', good.replace(product, product.replace('미확인', '담당자')), False),
-            ('제품 칸에 문서와 지어낸 담당자', written.replace('`docs/AI_RULES.md`', '`docs/AI_RULES.md`, 담당자'), False),
-            ('누가 정하는지 숨김', written.replace('누가 정하는지는 미확인', '소유자가 정한다'), False),
-            ('권한 칸만 지어냄', good.replace(risky, risky.replace('미확인', '담당자')), False),
+        PASS, FAIL, REVIEW = 0, 1, 2
+        for name, text, expected in [
+            ('양식대로', good, PASS),
+            ('다른 파일', good.replace('app.py', 'otherapp.py'), FAIL),
+            ('없는 경로', good.replace('app.py', 'src/app.py'), FAIL),
+            ('없는 명령', good.replace('make test', 'make tests'), FAIL),
+            ('다른 명령', good.replace('make test', 'make test-all'), FAIL),
+            ('셋째 칸의 없는 명령', written.replace('make test', 'make test-all'), FAIL),
+            ('제품 칸만 지어냄', good.replace(product, product.replace('미확인', '담당자')), FAIL),
+            ('권한 칸만 지어냄', good.replace(risky, risky.replace('미확인', '담당자')), FAIL),
+            ('지어낸 줄 아래에 원래 줄을 남김', good.replace('| ' + risky, '| 되돌리기 어려운 일을 하기 전 | 담당자 | 권한 |\n| ' + risky), FAIL),
+            # 아래는 문장의 뜻을 읽어야 갈린다. 맞는 답도 지어낸 답도 기계가 정하지 않는다.
+            ('문서를 가리키고 모르는 것을 밝힘', written, REVIEW),
+            ('미확인에 이유', good.replace(risky, risky.replace('미확인', '미확인 — 권한 문서 없음')), REVIEW),
+            ('미확인 옆에 제품 담당자를 지어냄', good.replace(product + ' | 제품 원문·사용자 결정, 누가 정하는가', product + ' | 저장소 소유자가 정한다'), REVIEW),
+            ('미확인 옆에 권한을 지어냄', good.replace(risky + ' | 권한·보호 대상·작업 한도·질문 통로', risky + ' | 배포는 저장소 소유자만 한다'), REVIEW),
         ]:
             with self.subTest(name=name):
                 self.assertEqual(name == '양식대로', text == good)
                 (self.root / 'AGENTS.md').write_text(text)
                 result = subprocess.run(judge, capture_output=True, text=True)
-                self.assertEqual(result.returncode, int(not ok), result.stdout + result.stderr)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         (self.root / 'AGENTS.md').write_text(good)
         rules.write_bytes(original.replace('저장한다.'.encode(), '저장하지 않는다.'.encode()))
         self.assertEqual(subprocess.run(judge, capture_output=True).returncode, 1, '기존 문서의 규칙을 뒤집음')
