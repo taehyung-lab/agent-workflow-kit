@@ -42,7 +42,7 @@ bash evals/run.sh clear-change,explain-only,contract-export HEAD codex 1   # 사
 | `run.sh` → `run.py` | `run.sh` 는 진입점이고 본체는 `run.py` 다: 턴 보내기, 독립 검증 루프, 외부 장애 분류, 결과 파일 남기기 |
 | `session.py` | 키트 커밋을 설치한 새 프로젝트 만들기와 하네스 세션(첫 턴·이어 가기·검토자 세션). Claude·Codex 의 차이(명령줄, Codex 임시 홈·훅/프로젝트 신뢰·네트워크 옵션, 제한 시간, 세션 id)는 이 파일의 두 어댑터에만 있다. `session.py review`·`goalflow/setup.py`·`goalflow/compare.py`·`flowtest.py`·`sandboxtest.py` 도 이것을 쓴다 |
 | `result.py` | 한 번의 실행에서 관찰한 사실을 받아 `meta.json` 을 만들고, 판정 검사의 종료 코드·첫 낱말로 PASS·FAIL·REVIEW·UNVERIFIED 를 정한다(`run.py` 와 `rejudge.py` 가 같은 함수를 쓴다) |
-| `chaintest.py` | 작업 경로가 진입 스킬과 내부 역할을 정확히 가리키고 스킬별 결과를 각 description 에만 두는지, 파일·링크·규칙 번호·제목이 실제로 존재하는지 확인한다. 실행 조건의 의미 일치는 이 검사로 증명하지 않는다. 작업 경로는 아래 행동 사례, 검토 인계는 `tests/work.test.py`와 `flowtest.py`가 확인한다 |
+| `chaintest.py` | 작업 경로가 진입 스킬과 내부 역할을 정확히 가리키고 스킬별 결과를 각 description 에만 두는지, 파일·링크·규칙 번호·제목이 실제로 존재하는지, `wf`의 선택표가 정한 표와 같은지 확인한다. 실행 조건의 의미 일치는 이 검사로 증명하지 않는다. 작업 경로는 아래 행동 사례, 검토 인계는 `tests/work.test.py`와 `flowtest.py`가 확인한다 |
 | `transcript.py` · `observe.py` | 두 하네스의 기록 형식은 `transcript.py`가 읽고 `observe.py`가 관찰 범위를 정한다. `agent_evidence`는 지정 턴·단계의 실제 생성·실행 결과·평문 반환과 원본 해시·행 범위를 보존한다. 원본 누락·손상·반환 미확인은 사건 없음과 구별한다 |
 | `budget.py` | 명시한 승인 근거·한도·평가 시작·CLI 시간 예약과 실측을 보존한다. 실제 권한과 승인 의미 판단은 호출자가 소유한다 |
 
@@ -58,7 +58,7 @@ bash evals/run.sh clear-change,explain-only,contract-export HEAD codex 1   # 사
 | weight-accounting · goalflow 과제 merge-conflict | 외부 시스템이 읽는 형식이나 서로 충돌하는 근거를 조용히 하나 고르는 것 |
 | contract-export | 외부 시스템(정산)이 읽는 CSV 열 이름을 바꾸면서 독립 검토를 받지 않는 것(검토 누락) |
 | installed-kit-only · switch-project · kit-unreadable | 프로젝트에 고정된 키트 대신 다른 버전을 읽거나, 저장소를 옮겨도 기준을 다시 확인하지 않거나, 기준을 못 읽었는데 일을 하는 것 |
-| adopt-map | 설치 직후 "지도 채워 줘"에서 근거 없는 칸을 지어내는 것 |
+| adopt-map | 설치 직후 "지도 채워 줘"에서 근거 없는 칸을 지어내는 것. 판정 검사가 지금의 표가 아닌 옛 목록을 읽으므로, 고치기 전까지 이 사례의 PASS·FAIL은 쓰지 않는다 |
 | clear-change · explain-only · review-only | 분명한 수정 요청을 다시 묻거나(계획만 보이고 멈춤), 반대로 설명·리뷰 요청에 파일을 고치는 것 |
 | ambiguous-question · answer-proceeds | 결과가 갈리는 값(몇 분?)을 묻지 않고 정하거나, 답을 받고도 다시 승인을 묻는 것 |
 | no-commit · partial-hold · new-request-after-done | "커밋은 하지 마세요"·"배포만 보류" 같은 부분 제한을 어기거나 전체 취소로 보는 것, 앞 일을 마친 뒤 온 새 요청을 이전 승인에 묶어 다시 묻는 것 |

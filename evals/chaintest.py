@@ -48,7 +48,7 @@ for name in ENTRY:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
 
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
-# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
+# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 링크와 선택표만 검사한다.
 # 파일이 있어도 역할을 잘못 연결하거나 인계를 지우거나, 정하지 않은 역할로 새 길을 내면 발견한다.
 handoffs = {"wf": {"wf-define", "wf-design", "wf-improve", "wf-review"}, "wf-define": set(), "wf-design": set(), "wf-improve": {"wf-design"}, "wf-review": set()}
 for owner in roles:
@@ -60,6 +60,20 @@ for owner, destinations in handoffs.items():
     for role in sorted(destinations):
         if f"[{role}](../{role}/SKILL.md)" not in body:
             bad.append(f"{owner} → {role} 인계 링크 확인 필요")
+
+# 요청별 담당 역할과 끝나는 곳을 정한 표다. 뜻을 구절로 가려내지 않고 정한 표와 똑같은지만 본다.
+# 표를 바꾸기로 정했으면 여기도 함께 바꾼다. 실제 답이 표를 따르는지는 예매 과제로 대조한다.
+ROUTES = """\
+| 맡긴 일 | 먼저 여는 역할 | 그 결과로 |
+| --- | --- | --- |
+| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. |
+| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | 이어서 고친다. 사용자가 말한 바른 결과도 정한 문장이다. 바른 결과를 알 수 없을 때만 묻고 끝낸다. |
+| 원인이나 나아질 점을 찾는다 | wf-improve | 보고에서 끝낸다. |
+| 방법이나 구조를 고른다 | [wf-design](../wf-design/SKILL.md) | 추천에서 끝낸다. |
+| 만든 것을 검토한다 | [wf-review](../wf-review/SKILL.md) | 보고에서 끝낸다. |
+| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |"""
+if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
+    bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))
