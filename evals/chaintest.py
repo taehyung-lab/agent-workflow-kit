@@ -61,28 +61,19 @@ for owner, destinations in handoffs.items():
         if f"[{role}](../{role}/SKILL.md)" not in body:
             bad.append(f"{owner} → {role} 인계 링크 확인 필요")
 
-# 링크가 남아 있어도 요청별 담당자나 종료 지점이 바뀔 수 있다.
-# 여기서는 선택표의 계약만 검사한다. 실제 답과 제품 변경은 예매 과제로 대조한다.
-expected = {
-    "만들거나 바꾼다": ("wf-define", "이어서 만든다"),
-    "틀린 결과를 고친다": ("wf-improve", "이어서 고친다"),
-    "원인이나 나아질 점을 찾는다": ("wf-improve", "보고에서 끝낸다"),
-    "방법이나 구조를 고른다": ("wf-design", "추천에서 끝낸다"),
-    "만든 것을 검토한다": ("wf-review", "보고에서 끝낸다"),
-    "요구만 정리한다": ("wf-define", "정리에서 끝낸다"),
-}
-for line in texts.get("wf/SKILL.md", "").splitlines():
-    if not line.startswith("|"):
-        continue
-    cells = [c.strip() for c in line.strip("|").split("|")]
-    if len(cells) != 3 or cells[0] == "맡긴 일" or cells[0].startswith("---"):
-        continue
-    task, first, end = cells
-    route = expected.pop(task, None)
-    if not route or set(re.findall(r"wf-[a-z]+", first)) != {route[0]} or route[1] not in end:
-        bad.append(f"담당 역할과 종료 지점 확인: {line}")
-for missing in expected:
-    bad.append(f"선택표에 없는 요청: {missing}")
+# 요청별 담당 역할과 끝나는 곳을 정한 표다. 뜻을 구절로 가려내지 않고 정한 표와 똑같은지만 본다.
+# 표를 바꾸기로 정했으면 여기도 함께 바꾼다. 실제 답이 표를 따르는지는 예매 과제로 대조한다.
+ROUTES = """\
+| 맡긴 일 | 먼저 여는 역할 | 그 결과로 |
+| --- | --- | --- |
+| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. |
+| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | 이어서 고친다. 사용자가 말한 바른 결과도 정한 문장이다. 바른 결과를 알 수 없을 때만 묻고 끝낸다. |
+| 원인이나 나아질 점을 찾는다 | wf-improve | 보고에서 끝낸다. |
+| 방법이나 구조를 고른다 | [wf-design](../wf-design/SKILL.md) | 추천에서 끝낸다. |
+| 만든 것을 검토한다 | [wf-review](../wf-review/SKILL.md) | 보고에서 끝낸다. |
+| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |"""
+if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
+    bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))

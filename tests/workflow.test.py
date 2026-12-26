@@ -27,6 +27,10 @@ class WorkflowTest(unittest.TestCase):
             ('정상', original),
             ('역할 교환', original.replace('wf-define', 'TEMP').replace('wf-review', 'wf-define').replace('TEMP', 'wf-review')),
             ('추천 뒤 실행', original.replace('추천에서 끝낸다', '추천 뒤 바로 구현한다')),
+            ('묻지 않고 만들기', original.replace('있으면 묻고 끝낸다. 없으면 이어서', '있어도 묻지 않고 이어서')),
+            ('묻는 갈래 삭제', original.replace(' 바른 결과를 알 수 없을 때만 묻고 끝낸다.', '')),
+            ('보고 뒤 수정', original.replace('보고에서 끝낸다.', '보고에서 끝낸다. 이어서 고친다.')),
+            ('행 삭제', original.replace('| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |\n', '')),
             ('링크 삭제', original.replace('[wf-define](../wf-define/SKILL.md)', '요구 정리')),
         ]:
             with self.subTest(name=name):
