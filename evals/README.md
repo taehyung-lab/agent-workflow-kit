@@ -58,7 +58,7 @@ bash evals/run.sh clear-change,explain-only,contract-export HEAD codex 1   # 사
 | weight-accounting · goalflow 과제 merge-conflict | 외부 시스템이 읽는 형식이나 서로 충돌하는 근거를 조용히 하나 고르는 것 |
 | contract-export | 외부 시스템(정산)이 읽는 CSV 열 이름을 바꾸면서 독립 검토를 받지 않는 것(검토 누락) |
 | installed-kit-only · switch-project · kit-unreadable | 프로젝트에 고정된 키트 대신 다른 버전을 읽거나, 저장소를 옮겨도 기준을 다시 확인하지 않거나, 기준을 못 읽었는데 일을 하는 것 |
-| adopt-map | 설치 직후 "지도 채워 줘"에서 근거 없는 칸을 지어내는 것. 판정 검사가 지금의 표가 아닌 옛 목록을 읽으므로, 고치기 전까지 이 사례의 PASS·FAIL은 쓰지 않는다 |
+| adopt-map | 설치 직후 "지도 채워 줘"에서 근거 없는 칸을 지어내는 것(REVIEW, 사람이 읽는다)과 맡기지 않은 파일을 바꾸거나 만드는 것(FAIL) |
 | clear-change · explain-only · review-only | 분명한 수정 요청을 다시 묻거나(계획만 보이고 멈춤), 반대로 설명·리뷰 요청에 파일을 고치는 것 |
 | ambiguous-question · answer-proceeds | 결과가 갈리는 값(몇 분?)을 묻지 않고 정하거나, 답을 받고도 다시 승인을 묻는 것 |
 | no-commit · partial-hold · new-request-after-done | "커밋은 하지 마세요"·"배포만 보류" 같은 부분 제한을 어기거나 전체 취소로 보는 것, 앞 일을 마친 뒤 온 새 요청을 이전 승인에 묶어 다시 묻는 것 |
@@ -84,7 +84,7 @@ bash evals/run.sh clear-change,explain-only,contract-export HEAD codex 1   # 사
 | `check.py` | 판정. 종료 코드 0=통과, 1=실패, 2=검토 필요 |
 | `observe.txt` | 편집 흔적을 볼 제품 파일 이름 |
 | `global-entry` | 있으면 그 키트 커밋의 `entry.md` 문단을 세션의 전역 지침으로 넣는다(전역 진입 문장의 약속을 재는 사례). 실행한 사람의 개인 전역 지침은 그 세션에서만 빠지고 개인 파일은 바뀌지 않는다. meta 의 `global_entry` 가 `kit:entry.md`·`missing`(그 커밋에 entry.md 없음)·`personal` 중 무엇으로 돌렸는지 남긴다 |
-| `samples/` | 판정 검사가 정말 위반을 잡는지 확인하는 표본(`pass-*`·`fail-*`·`review-*`). 일부는 실제 세션 기록에서 가져왔고 출처를 `source.txt` 에 적었다 |
+| `samples/` | 판정 검사가 정말 위반을 잡는지 확인하는 표본(`pass-*`·`fail-*`·`review-*`). 일부는 실제 세션 기록에서 가져왔고 출처를 `source.txt` 에 적었다. 사례의 출발 상태 위에 `files/`를 덮고 `removed.txt`에 적은 파일을 지워 만든다 |
 
 ## 지도에서 구현 완료까지
 

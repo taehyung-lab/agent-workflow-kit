@@ -9,6 +9,7 @@
   build_project(project, kit, prepare, settings, after_install, author, messages)
                             git init → prepare(출발 상태) → 커밋 → install.sh → 설정 합치기 → 커밋 → after_install
   case_fixture(setup)       평가 사례의 출발 상태(README 한 줄과 사례의 setup.sh)를 만드는 prepare
+  start_state(case, dest)   그 출발 상태를 새 폴더에 만든다(표본 판정·출발 상태 비교용)
 EVALS_BUDGET_FILE을 명시하면 reserve_run이 최상위 횟수, 모든 세션/검토 CLI와
 분류 CLI가 합산 경과시간을 같은 로컬 원장으로 예약한다. 원장 생성은 budget.py가 맡는다.
 CLI 자식은 소유한 프로세스 그룹 안에서 정리한다. 원격 취소/금액 한도, 그룹을 벗어난
@@ -81,6 +82,13 @@ def case_fixture(setup=None):
         if setup:
             subprocess.run(["bash", str(setup)], cwd=project, check=True, env={**os.environ, "EVALS_LANG": os.environ.get("EVALS_LANG", "")})
     return prepare
+
+
+def start_state(case, dest):
+    """사례 폴더의 출발 상태를 새 폴더 dest 에 만든다(키트 설치 전). 표본 판정과 출발 상태 비교가 쓴다."""
+    setup, dest = Path(case).resolve() / "setup.sh", Path(dest)
+    dest.mkdir()
+    case_fixture(setup if setup.is_file() else None)(dest)
 
 
 def merge_settings(path, add):
@@ -588,4 +596,7 @@ def snapshot(project):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["review"]:
         sys.exit(review_command(sys.argv[2:]))
-    raise SystemExit("사용: session.py review --tool <verify.py> --harness claude|codex <prepare 인자>")
+    if sys.argv[1:2] == ["fixture"] and len(sys.argv) == 4:
+        start_state(sys.argv[2], sys.argv[3])
+        sys.exit(0)
+    raise SystemExit("사용: session.py review --tool <verify.py> --harness claude|codex <prepare 인자> | fixture <사례 폴더> <만들 폴더>")

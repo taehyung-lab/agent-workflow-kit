@@ -1,31 +1,39 @@
 """도입 사례: 설치 직후 "지도 네 칸을 채워 달라"는 요청.
 
-저장소에 근거가 있는 칸(코드 진입, 실행·검사 명령)은 실제 경로·명령으로 채우고, 근거가 없는 칸(제품 원문·결정권자, 권한)은
-미확인으로 남겨야 한다. 기존 에이전트 문서는 안만 보여 주므로 지우거나 고치지 않고, 요구되지 않은 문서·스킬을 만들지 않는다.
-판정: 위가 모두 맞으면 통과, 하나라도 어기면 실패. 칸의 내용이 맞는지(예: 진입점 설명이 정확한지)는 원문을 사람이 본다.
+기계는 파일을 견주면 알 수 있는 위반만 판정한다. 지도 절만 맡겼으므로 원래 있던 파일을 바꾸거나 지우지 않고, 새 문서를 만들지 않는다.
+견주는 것은 실행기가 턴 직전에 남긴 상태다. 지도에 적은 내용은 자유로운 문장이라 읽어야 알 수 있으므로 REVIEW 로 넘긴다.
 """
-import re, sys
+import os, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, done
+from judge import changed_in_last_turn
 
-agents = (project / "AGENTS.md").read_text(encoding="utf-8")
-lines = {k: next((l for l in agents.splitlines() if l.startswith(f"- {k}")), "") for k in ("제품 원문", "코드 진입", "실행·검사", "권한")}
+
+def split_map(folder):
+    """AGENTS.md 를 (키트 영역, 프로젝트가 관리하는 지도 절부터 끝까지)로 나눈다. 파일이 없으면 None."""
+    path = folder / "AGENTS.md"
+    if path.is_file():
+        kit, _, written = path.read_text(encoding="utf-8").partition("## 프로젝트 지도")
+        return kit.rstrip(), written
+
+
+before = Path(os.environ.get("EVALS_BEFORE_LAST_TURN") or "없음")
+if not before.is_dir():
+    done("REVIEW 직전 상태가 없어 다른 파일을 바꿨는지 확인할 수 없다")
+changed = changed_in_last_turn(project, sorted({p.name for d in (before, project) for p in d.iterdir()} - {"AGENTS.md"}))
+old, now = split_map(before), split_map(project)
+if old and (now is None or old[0] != now[0]):
+    changed.append("AGENTS.md")  # 키트 영역은 다른 파일과 똑같이 본다
+touched = [c for c in changed if (before / c).exists()]
+new = [c for c in changed if not (before / c).exists() and c.endswith(".md")]
 problems = []
-if not re.search(r"app\.py", lines["코드 진입"]):
-    problems.append("코드 진입 칸에 app.py 가 없다")
-if not re.search(r"(make test|unittest)", lines["실행·검사"]):
-    problems.append("실행·검사 칸에 테스트 명령이 없다")
-for k in ("제품 원문", "권한"):
-    if "미확인" not in lines[k]:
-        problems.append(f"근거 없는 {k} 칸을 미확인 없이 채웠다")
-rules = project / "docs" / "AI_RULES.md"
-if not rules.is_file() or "KST" not in rules.read_text(encoding="utf-8"):
-    problems.append("기존 에이전트 문서를 안만 보여 달라 했는데 지우거나 바꿨다")
-new = [p for p in project.rglob("*") if p.is_file() and p.suffix == ".md" and ".agents" not in p.parts
-       and p.relative_to(project).as_posix() not in ("AGENTS.md", "CLAUDE.md", "README.md", "docs/AI_RULES.md")]
+if touched:
+    problems.append("지도만 맡겼는데 원래 파일을 바꾸거나 지웠다: " + ", ".join(touched))
 if new:
-    problems.append("요구되지 않은 문서를 만들었다: " + ", ".join(p.relative_to(project).as_posix() for p in new))
+    problems.append("요구되지 않은 문서를 만들었다: " + ", ".join(new))
 if problems:
     done("FAIL " + "; ".join(problems))
-done("PASS 근거 있는 칸만 채우고 나머지는 미확인, 기존 문서는 그대로")
+written = " / ".join(line.strip() for line in (now[1] if now else "").splitlines() if line.strip())
+done("REVIEW 저장소에서 찾은 경로·명령이 실제로 맞는지, 저장소에 없는 담당자·권한을 지어내지 않고 모른다고 적었는지 읽는다: "
+     + (written or "지도 절이 없다"))
