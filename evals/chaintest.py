@@ -48,7 +48,7 @@ for name in ENTRY:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
 
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
-# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
+# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 링크와 선택표만 검사한다.
 # 파일이 있어도 역할을 잘못 연결하거나 인계를 지우거나, 정하지 않은 역할로 새 길을 내면 발견한다.
 handoffs = {"wf": {"wf-define", "wf-design", "wf-improve", "wf-review"}, "wf-define": set(), "wf-design": set(), "wf-improve": {"wf-design"}, "wf-review": set()}
 for owner in roles:

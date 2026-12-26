@@ -71,13 +71,14 @@ class WorkTest(unittest.TestCase):
   self.assertEqual((rc,done['completion']),(0,'verified'),done)
 
  def test_proposal_kept_separate_from_user_turn_and_frozen(self):
-  offer=self.root/'offer.txt';offer.write_text('내보내기만 권합니다. 인쇄는 제외했습니다.')
+  offer=self.root/'offer.txt';offer.write_text('내보내기만 권합니다.\n인쇄는 제외했습니다.')
   reply=self.root/'reply.txt';reply.write_text('추천대로 해주세요.')
   args=['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),
         '--request',str(reply),'--output',str(self.req),'--proposal','2='+str(offer)]
   run=subprocess.run(args,cwd=self.repo,text=True,capture_output=True,check=True)
   first=json.loads(run.stdout)
   prompt=Path(first['prompt_file']).read_text()
+  self.assertIn(offer.read_text(),prompt)
   self.assertLess(prompt.index('## 사용자 원문 1'),prompt.index(offer.read_text()))
   self.assertLess(prompt.index(offer.read_text()),prompt.index('## 사용자 원문 2'))
   self.assertNotIn('## 사용자 원문 3',prompt)
@@ -92,7 +93,7 @@ class WorkTest(unittest.TestCase):
   self.assertEqual(self.record()[0],0)
   self.req.write_text('그렇게 진행해 주세요.')
   offer=self.root/'offer.txt'
-  before='배송만 권합니다. 선물 포장은 보류합니다.'
+  before='배송만 권합니다.\n선물 포장은 보류합니다.'
   offer.write_text(before)
   observation=self.root/'observation.txt'
   observation.write_text('포장도 느립니다.')

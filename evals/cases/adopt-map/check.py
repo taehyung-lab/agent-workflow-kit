@@ -23,9 +23,17 @@ for line in section.splitlines():
             problems.append(f'지도에 같은 항목이 두 번 있다: {when}')
         rows[when] = path
 
-if not re.search(r'(?<![\w.-])app\.py(?![\w.-])', rows.get('코드를 고치기 전', '')):
+# 경로 칸의 코드 표기·링크·일반 텍스트에서 항목 전체를 대조한다.
+def entries(when):
+    cell = rows.get(when, '')
+    cell = re.sub(r'\[[^\]]*\]\(([^)]+)\)', r'`\1`', cell)
+    return {part.strip() for part in re.split(r'`|,|;|<br\s*/?>', cell) if part.strip()}
+
+
+if not entries('코드를 고치기 전') & {'app.py', './app.py'}:
     problems.append("코드 진입 칸에 app.py 가 없다")
-if not re.search(r'\b(make test|unittest)\b', rows.get('결과를 확인할 때', '')):
+test_commands = {'make test', 'python3 -m unittest discover -s tests'}
+if not entries('결과를 확인할 때') & test_commands:
     problems.append("실행·검사 칸에 테스트 명령이 없다")
 for when in ('제품 동작을 바꾸기 전', '되돌리기 어려운 일을 하기 전'):
     if rows.get(when, '').strip('` ') != '미확인':

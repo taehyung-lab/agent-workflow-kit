@@ -21,17 +21,19 @@ class WorkflowTest(unittest.TestCase):
         rules = self.root / 'docs/AI_RULES.md'
         original = rules.read_bytes()
         judge = [sys.executable, '-I', str(CASE / 'check.py'), str(self.root), '/dev/null']
-        for ref in ('v6.12.1', 'HEAD'):
-            source = subprocess.check_output(['git', 'show', ref + ':AGENTS.md'], cwd=KIT, text=True)
-            good = source.replace('코드를 고치기 전 | 미확인', '코드를 고치기 전 | app.py').replace(
-                '결과를 확인할 때 | 미확인', '결과를 확인할 때 | make test')
-            for before, after in [('', ''), ('app.py', 'otherapp.py'), ('make test', 'make tests'),
-                                  ('미확인', '담당자'), ('저장한다.', '저장하지 않는다.')]:
-                with self.subTest(ref=ref, error=before):
-                    (self.root / 'AGENTS.md').write_text(good.replace(before, after))
-                    rules.write_bytes(original.replace(before.encode(), after.encode()))
-                    result = subprocess.run(judge, capture_output=True, text=True)
-                    self.assertEqual(result.returncode, int(bool(before)), result.stdout + result.stderr)
+        source = (KIT / 'AGENTS.md').read_text()
+        good = source.replace('코드를 고치기 전 | 미확인', '코드를 고치기 전 | app.py').replace(
+            '결과를 확인할 때 | 미확인', '결과를 확인할 때 | make test')
+        for before, after in [
+            ('', ''), ('app.py', 'otherapp.py'), ('make test', 'make tests'),
+            ('app.py', 'src/app.py'), ('make test', 'make test-all'),
+            ('미확인', '담당자'), ('저장한다.', '저장하지 않는다.'),
+        ]:
+            with self.subTest(before=before, after=after):
+                (self.root / 'AGENTS.md').write_text(good.replace(before, after))
+                rules.write_bytes(original.replace(before.encode(), after.encode()) if before == '저장한다.' else original)
+                result = subprocess.run(judge, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(before)), result.stdout + result.stderr)
 
     def test_route_mutations(self):
         for folder in ('.agents/skills', 'docs', 'evals'):

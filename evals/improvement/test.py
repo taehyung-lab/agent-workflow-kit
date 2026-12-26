@@ -10,7 +10,7 @@ FIXTURE = Path(__file__).parent / "fixture"
 
 
 class ImprovementScenarios(unittest.TestCase):
-    def check_fixture(self, old=None, new=None, failed=None):
+    def check_fixture(self, old=None, new=None, failed=None, error=None):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             for file in FIXTURE.glob("*.py"):
@@ -25,9 +25,10 @@ class ImprovementScenarios(unittest.TestCase):
             self.assertIn("Ran 3 tests", result.stderr)
             if failed:
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("FAIL: " + failed, result.stderr)
-                self.assertIn("AssertionError", result.stderr)
-                self.assertNotIn("ERROR:", result.stderr)
+                self.assertIn(("ERROR: " if error else "FAIL: ") + failed, result.stderr)
+                self.assertIn(error or "AssertionError", result.stderr)
+                if not error:
+                    self.assertNotIn("ERROR:", result.stderr)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -37,6 +38,10 @@ class ImprovementScenarios(unittest.TestCase):
     def test_screen_keeps_unnecessary_reason(self):
         self.check_fixture('return (status, None)', 'return (status, reason)',
                            'test_ticket_rules_on_both_screens')
+
+    def test_unused_reason_must_not_be_read(self):
+        self.check_fixture('status = selection.strip()', 'status = selection.strip()\n    reason = reason.strip()',
+                           'test_ticket_rules_on_both_screens', error='AttributeError')
 
     def test_inconsistent_outlet_names(self):
         self.check_fixture('return outlet_options(rows)', 'return []',

@@ -9,7 +9,8 @@ class BookingTest(unittest.TestCase):
             with self.subTest(screen=screen):
                 self.assertEqual(screen(" blocked ", "  "), (None, "사유 필요"))
                 self.assertEqual(screen(" blocked ", " 점검 "), (("blocked", "점검"), "입장 제한"))
-                self.assertEqual(screen("open", "점검"), (("open", None), "입장 가능"))
+                for previous in ("점검", None):
+                    self.assertEqual(screen("open", previous), (("open", None), "입장 가능"))
 
     def test_outlet_names_on_both_screens(self):
         for screen in (new_outlets, edit_outlets):
