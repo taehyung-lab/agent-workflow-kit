@@ -7,7 +7,7 @@ description: 작성한 코드·커밋·PR이 틀리지 않았는지 검토받거
 
 검토 대상과 비교할 커밋을 고정한다. 커밋된 변경은 변경 전 커밋을, 작업 중인 변경은 HEAD를 기준으로 삼는다. 파일을 지정했고 변경이 없으면 현재 내용이 대상이다.
 
-1. 최초 요청과 후속 답을 파일마다 그대로 두고 `python3 .agents/skills/wf-review/verify.py prepare --request 첫원문 --request 후속답 --base 기준커밋 --output 검사증거`를 실행한다. 없는 인자는 뺀다. 전역 키트면 같은 폴더의 verify.py를 쓴다.
+1. 최초 요청과 후속 답을 파일마다 그대로 두고 `python3 .agents/skills/wf-review/verify.py prepare --request 첫원문 --request 후속답 --base 기준커밋 --output 검사증거`를 실행한다. "추천대로"처럼 앞선 제안을 가리키는 답이 있으면 사용자에게 보인 그 제안의 원문을 검사증거 파일 맨 앞에 넣는다. 없는 인자는 뺀다. 전역 키트면 같은 폴더의 verify.py를 쓴다.
 2. 도구가 만든 prompt_file을 만들지 않은 새 에이전트에게 그대로 준다. 만든 쪽의 설명과 평가는 주지 않는다.
 3. 받은 답을 고치지 않고 `verify.py finish --round KEPT --check PASS < 검토답`으로 판정한다. --check는 실제 검사 결과다.
 
