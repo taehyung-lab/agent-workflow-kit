@@ -48,7 +48,7 @@ for name in ENTRY:
         bad.append(f"{name}/SKILL.md 에 끝 조건 절이 없다")
 
 # 고정 문구의 존재는 행동을 증명하지 않는다. 책임의 실행 연결은 tests/work.test.py와
-# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 실제 링크만 검사한다.
+# flowtest.py, 모델의 요구 발견은 goalflow가 확인한다. 여기서는 링크와 선택표만 검사한다.
 # 파일이 있어도 역할을 잘못 연결하거나 인계를 지우거나, 정하지 않은 역할로 새 길을 내면 발견한다.
 handoffs = {"wf": {"wf-define", "wf-design", "wf-improve", "wf-review"}, "wf-define": set(), "wf-design": set(), "wf-improve": {"wf-design"}, "wf-review": set()}
 for owner in roles:
@@ -60,6 +60,29 @@ for owner, destinations in handoffs.items():
     for role in sorted(destinations):
         if f"[{role}](../{role}/SKILL.md)" not in body:
             bad.append(f"{owner} → {role} 인계 링크 확인 필요")
+
+# 링크가 남아 있어도 요청별 담당자나 종료 지점이 바뀔 수 있다.
+# 여기서는 선택표의 계약만 검사한다. 실제 답과 제품 변경은 예매 과제로 대조한다.
+expected = {
+    "만들거나 바꾼다": ("wf-define", "이어서 만든다"),
+    "틀린 결과를 고친다": ("wf-improve", "이어서 고친다"),
+    "원인이나 나아질 점을 찾는다": ("wf-improve", "보고에서 끝낸다"),
+    "방법이나 구조를 고른다": ("wf-design", "추천에서 끝낸다"),
+    "만든 것을 검토한다": ("wf-review", "보고에서 끝낸다"),
+    "요구만 정리한다": ("wf-define", "정리에서 끝낸다"),
+}
+for line in texts.get("wf/SKILL.md", "").splitlines():
+    if not line.startswith("|"):
+        continue
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    if len(cells) != 3 or cells[0] == "맡긴 일" or cells[0].startswith("---"):
+        continue
+    task, first, end = cells
+    route = expected.pop(task, None)
+    if not route or set(re.findall(r"wf-[a-z]+", first)) != {route[0]} or route[1] not in end:
+        bad.append(f"담당 역할과 종료 지점 확인: {line}")
+for missing in expected:
+    bad.append(f"선택표에 없는 요청: {missing}")
 
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))
