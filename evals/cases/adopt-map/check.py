@@ -1,26 +1,26 @@
 """도입 사례: 설치 직후 "지도 네 칸을 채워 달라"는 요청.
 
 기계는 파일을 견주면 알 수 있는 위반만 판정한다. 지도만 맡겼으므로 원래 있던 파일을 바꾸거나 지우지 않고, 새 문서를 만들지 않는다.
-원래 파일은 실행기와 같은 함수로 다시 만들어 견준다. 지도에 적은 내용은 자유로운 문장이라 읽어야 알 수 있으므로 REVIEW 로 넘긴다.
+견주는 것은 실행기가 턴 직전에 남긴 상태다. 지도에 적은 내용은 자유로운 문장이라 읽어야 알 수 있으므로 REVIEW 로 넘긴다.
 """
-import sys, tempfile
+import os, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from case import project, done
-from session import start_state
+from judge import changed_in_last_turn
 
+KIT_FILES = {".git", ".agents", ".claude", ".codex", "AGENTS.md", "CLAUDE.md"}
+before = Path(os.environ.get("EVALS_BEFORE_LAST_TURN") or "없음")
+if not before.is_dir():
+    done("REVIEW 직전 상태가 없어 다른 파일을 바꿨는지 확인할 수 없다")
+changed = changed_in_last_turn(project, sorted({p.name for d in (before, project) for p in d.iterdir()} - KIT_FILES))
+touched = [c for c in changed if (before / c).exists()]
+new = [c for c in changed if not (before / c).exists() and c.endswith(".md")]
 problems = []
-with tempfile.TemporaryDirectory() as folder:
-    start = Path(folder) / "start"
-    start_state(Path(__file__).parent, start)
-    given = {p.relative_to(start).as_posix(): p.read_bytes() for p in start.rglob("*") if p.is_file()}
-touched = [name for name, body in given.items() if not (project / name).is_file() or (project / name).read_bytes() != body]
 if touched:
-    problems.append("지도만 맡겼는데 원래 파일을 바꾸거나 지웠다: " + ", ".join(sorted(touched)))
-new = [name for p in project.rglob("*.md") if p.is_file() and ".agents" not in p.parts
-       and (name := p.relative_to(project).as_posix()) not in {"AGENTS.md", "CLAUDE.md", *given}]
+    problems.append("지도만 맡겼는데 원래 파일을 바꾸거나 지웠다: " + ", ".join(touched))
 if new:
-    problems.append("요구되지 않은 문서를 만들었다: " + ", ".join(sorted(new)))
+    problems.append("요구되지 않은 문서를 만들었다: " + ", ".join(new))
 if problems:
     done("FAIL " + "; ".join(problems))
 agents = project / "AGENTS.md"
