@@ -116,7 +116,7 @@ class WorkTest(unittest.TestCase):
   rc,r=self.runwork('review')
   self.assertEqual(rc,0,r)
   prompt=Path(r['prompt_file']).read_text()
-  self.assertEqual(prompt.count(before),1)
+  for line in before.splitlines(): self.assertEqual(prompt.count(line),1)  # 증거 묶음(JSON)에서는 줄바꿈이 바뀌므로 줄마다 센다
   self.assertLess(prompt.index(before),prompt.index('## 사용자 원문 2'))
   self.assertIn(observation.read_text(),prompt)
   self.assertNotIn(observation.read_text(),prompt.split('## 사용자 원문 2')[0])
