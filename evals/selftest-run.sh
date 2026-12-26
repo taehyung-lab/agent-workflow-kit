@@ -36,10 +36,15 @@ for dir in "$here"/cases/*/; do
   done
   for sample in "$dir"/samples/*/; do
     sample=${sample%/}; kind=$(basename "$sample"); kind=${kind%%-*}
-    project=$(mktemp -d); printf '# 샘플\n' > "$project/README.md"
-    [ ! -d "$sample/files" ] || cp -R "$sample/files/." "$project/"
-    # before/ 가 있는 표본은 마지막 턴 직전 상태를 흉내 낸다(없으면 비교하지 않음).
-    before=""; [ ! -d "$sample/before" ] || before="$sample/before"
+    # 실행기와 같은 함수로 사례의 출발 상태를 만들고 표본이 바꾼 파일만 덮는다.
+    # before/ 가 있는 표본은 마지막 턴 직전 상태도 같은 방법으로 만든다(없으면 비교하지 않음).
+    stage=$(mktemp -d); project=$stage/files; before=""
+    for part in files before; do
+      [ "$part" = files ] || [ -d "$sample/$part" ] || continue
+      python3 -IB "$here/session.py" fixture "${dir%/}" "$stage/$part" >/dev/null || ng "$name: 표본의 출발 상태 준비 실패"
+      [ ! -d "$sample/$part" ] || cp -R "$sample/$part/." "$stage/$part/"
+      [ "$part" = files ] || before=$stage/$part
+    done
     # env.txt 가 있는 표본은 실행기가 판정 검사에 넘기는 환경(EVALS_INPUT 등)을 흉내 낸다.
     envs=(); [ ! -f "$sample/env.txt" ] || while IFS= read -r kv; do [ -z "$kv" ] || envs+=("$kv"); done < "$sample/env.txt"
     env ${envs[@]+"${envs[@]}"} EVALS_BEFORE_LAST_TURN=$before python3 -I "$dir/check.py" "$project" "$sample/transcript.jsonl" >/dev/null 2>&1; rc=$?
@@ -56,7 +61,7 @@ for dir in "$here"/cases/*/; do
       python3 -I -c 'import json,sys; g=json.loads(sys.argv[1]); w=json.load(open(sys.argv[2])); sys.exit(any(g.get(k, KeyError) != v for k, v in w.items()))' "$got" "$sample/observe.json" 2>/dev/null \
         && ok "$name: 관찰($(basename "$sample")) 기대값과 같음" || ng "$name: 관찰($(basename "$sample")) 다름: $got"
     fi
-    rm -rf "${project:?}"
+    rm -rf "${stage:?}"
   done
 done
 # 관찰 도구 표본: 사례 판정과 따로, 기록에서 관찰 사실(편집 흔적·독립 검증 주장·검증 실행 결과)을 기대값대로 읽는지 본다.
