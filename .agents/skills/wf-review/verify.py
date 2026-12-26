@@ -3,7 +3,7 @@
   python3 .agents/skills/wf-review/verify.py record --map work/<작업명>/work.md
         작업 지도의 요청 원문·요구 기록의 형식과 의존 관계만 검사한다. 종료 0은 기록 형식이 맞다는 뜻이며 전체 완료 판정은 내지 않는다.
   python3 .agents/skills/wf-review/verify.py prepare --map work/<작업명>/work.md [--request <파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
-  python3 .agents/skills/wf-review/verify.py prepare --request <요청 원문 파일> [--request <뒤 메시지 파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
+  python3 .agents/skills/wf-review/verify.py prepare --request <요청 원문 파일> [--request <뒤 메시지 파일>]... [--proposal 답번호=파일]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds 2]
         독립 검토 입력을 고정해 묶는다. --conditions: 사용자·평가자가 따로 정한 필수 조건 파일(줄 머리·표 첫 칸의 ID 가 필수 조건이 된다). --output: 답·보고서·실행 기록을 판정 대상으로(분석·설계·질문만 한 작업, 또는 기준이 구현자의 실행·보고를 묻는 작업)
   python3 .agents/skills/wf-review/verify.py finish --round <prepare 가 낸 kept 폴더> --check <PASS|FAIL|REVIEW> < 검토자의-마지막-답
         (--check: 구현자가 직접 실행한 검사의 결과. 없으면 가정하지 않고 전체 완료를 미확인으로 낸다)
@@ -573,7 +573,7 @@ def diff(base, target, out):
     return text, failed
 
 
-def prompt_text(requests, conditions, required, criteria, note, target, change, vdir, base_rev, envelope="", observed="", output=None, targets=None):
+def prompt_text(requests, conditions, required, criteria, note, target, change, vdir, base_rev, envelope="", observed="", output=None, targets=None, proposals=None):
     """targets: 대상 표의 대상 목록(여러 저장소 작업). 없으면 지도를 둔 저장소 하나가 대상이다."""
     parts = [VERIFIER_PROMPT]
     folders = [(t['name'], Path(vdir, t['name'])) for t in targets] if targets else [('대상', Path(vdir))]
@@ -588,7 +588,11 @@ def prompt_text(requests, conditions, required, criteria, note, target, change, 
                      + ('고정 키트의 기준을 읽지 못하면 미확인이다.' if installed else '대상의 검토자 기준과 프로젝트 규칙을 적용한다.' if local_rules.is_file() else '설치 키트가 없으면 이 검토 도구의 기준을 작업 방식으로 쓰고 대상의 프로젝트 규칙을 적용한다.') + "\n")
     parts.append("각 대상에서 이번 검토자가 해당 기준으로 내부 검토를 수행한다. 이미 수행한 검토는 원문·대상 버전·검사와 현재성이 확인되는 근거가 있을 때만 재사용한다. "
                  "별도 역할이나 검토 절차를 필수로 정한 대상은 그 결과까지 확인한다. 필요한 검토의 누락·실패·미확인은 해당 조건에 그대로 남기며 전체 완료로 넘기지 않는다.\n")
+    if len(requests) > 1:
+        parts.append("\n후속 답이 제안에 의존하면 당시 추천한 범위와 실제 변경을 대조한다. 제안은 사용자 지시가 아니다. 근거가 없는 범위 확대는 승인으로 추정하지 않는다.")
     for n, req in enumerate(requests, 1):
+        if proposals and n in proposals:
+            parts.append(f"\n\n## 답 {n} 직전의 제안 원문 (승인 근거를 대조할 자료)\n{proposals[n]}")
         parts.append(f"\n\n## 사용자 원문 {n}\n{req}")
     listed = "\n".join(x for x in (conditions.strip(), "결과에 반드시 넣을 조건 ID: " + ", ".join(required) if required else "") if x)
     parts.append(f"\n\n## 필수 조건\n{listed or '(정하지 않음. 원문에서 세운다)'}\n")
@@ -655,7 +659,7 @@ def align_kit_files(vdir, base):
 USAGE = ("사용: verify.py record --map work/<작업명>/work.md\n"
          "        → 지도 `## 기준` 의 요청 원문·요구 기록의 형식과 의존 관계만 검사한다(완료 판정 없음)\n"
          "      verify.py prepare --map work/<작업명>/work.md [--request <파일>]... [--base <커밋>] [--output <산출물 파일>] [--conditions <파일>] [--rounds N]\n"
-         "      verify.py prepare --request <요청 원문 파일> [--request <파일>]... [--base <커밋>] [--output <산출물 파일>] [--rounds N]\n"
+         "      verify.py prepare --request <요청 원문 파일> [--request <파일>]... [--proposal 답번호=파일]... [--base <커밋>] [--output <산출물 파일>] [--rounds N]\n"
          "        → 검토 입력(prompt_file)과 판정 대상 폴더를 만든다. 요청 원문은 지도 `## 기준` 의 `요청 원문` 항목이나 --request 파일(사용자 글 그대로)\n"
          "      verify.py finish --round <prepare 가 낸 kept 폴더> [--check PASS|FAIL|REVIEW]   → 검토자의 마지막 답(표준 입력)을 판정한다\n"
          "종료 코드: record의 0은 기록 검사 성공, prepare의 0은 입력 준비, finish의 0은 completion=verified. 3 returned, 4 incomplete, 5 unverified, 6 판정은 났지만 완료가 아니다(completion 을 본다)")
@@ -1062,7 +1066,11 @@ def prepare_review(args, record_path=None):
     if targets is not None and opt(args, "--base"):
         return ReviewResult(None, 2, ("[verify] 작업 지도에 대상 표가 있으면 기준 커밋은 표의 행이 정한다. --base 를 함께 주지 않는다.\n" + USAGE,))
     problems += [f"대상 표: {p}" for p in target_problems]
+    proposal_paths = []
     request_paths = opt(args, "--request", True)
+    offered = opt(args, "--proposal", True)
+    if len(offered) != args.count("--proposal") or (record_path is not None and offered):
+        raise ValueError("제안은 직접 검토의 --proposal 답번호=파일 또는 대표 기록에 연결한다")
     if record_path is None:
         paths = request_paths + ([Path(root, map_rel)] if map_rel else [])
         folder = review_folder(root, paths, inputs, opt(args, '--conditions'))
@@ -1101,7 +1109,10 @@ def prepare_review(args, record_path=None):
             for item in event.get('results', []):
                 inputs.watch_bytes(item['output'], 'check-log')
             for item in event.get('evidence', []):
-                inputs.watch_bytes(work / item['file'], 'evidence')
+                if 'proposal_for' in item:
+                    proposal_paths.append((item['proposal_for'], work / item['file']))
+                else:
+                    inputs.watch_bytes(work / item['file'], 'evidence')
         targets, target_problems = review_targets([(t['name'], t['path'], t['base']) for t in plan['targets']], root)
         problems += target_problems
         record_requirements = plan['requirements']
@@ -1113,6 +1124,18 @@ def prepare_review(args, record_path=None):
         criteria = json.dumps(record_requirements, ensure_ascii=False, indent=2)
         envelope = json.dumps(plan['targets'], ensure_ascii=False, indent=2)
         definition_rel = os.path.relpath(record_path, root)
+    for spec in offered:
+        number, _, path = spec.partition("=")
+        if not number.isdecimal() or not path:
+            raise ValueError("--proposal 답번호=파일 형식이 필요하다")
+        proposal_paths.append((int(number), path))
+    proposals = {}
+    for n, path in proposal_paths:
+        if type(n) is not int or not 2 <= n <= len(requests) or n in proposals:
+            raise ValueError("제안은 후속 사용자 답마다 한 번만 연결한다")
+        proposals[n] = inputs.read(path, f"proposal-{n}")
+    if any(not text.strip() for text in proposals.values()):
+        raise ValueError("비어 있는 제안을 연결할 수 없다")
     if not requests or any(not r.strip() for r in requests):
         problems.append("요청 원문을 확보하지 못했다(입력 부족): 지도 `## 기준` 에 `요청 원문` 항목이 없고 --request 도 없다(또는 비었다). 요약으로 대신하지 않는다")
     multi = targets is not None
@@ -1304,7 +1327,7 @@ def prepare_review(args, record_path=None):
         result.update(state="returned", reason="요구 표 대조: " + " / ".join(flips))
         return end_early({"ran": False, "target": target})
     observed = "\n".join(f"### 대상 {t['name']}\n{observed_context(t['root'])}" for t in targets) if multi else observed_context(root)
-    prompt = prompt_text(requests, conditions, required, criteria, note, target, change, vdir, base_rev, envelope, observed, output, targets if multi else None)
+    prompt = prompt_text(requests, conditions, required, criteria, note, target, change, vdir, base_rev, envelope, observed, output, targets if multi else None, proposals)
     (keep / "prompt.txt").write_text(prompt, encoding="utf-8")
     pending_round = {"state_file": str(state_file), "attempt": attempt, "first_criteria": first_criteria, "required": required, "rounds_max": rounds_max,
                      "round": n, "history": str(directory), "work": work_key, "given": given, "subject": subject, "start_print": start_print, "inputs": inputs.snapshot, "target": target,

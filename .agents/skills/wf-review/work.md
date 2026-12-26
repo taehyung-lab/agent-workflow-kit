@@ -4,7 +4,7 @@
 
 ```text
 python3 .agents/skills/wf-review/work.py record W --request request.txt --plan plan.json
-python3 .agents/skills/wf-review/work.py record W --request answer.txt --plan revised-plan.json
+python3 .agents/skills/wf-review/work.py record W --request answer.txt --proposal offer.txt --plan revised-plan.json
 python3 .agents/skills/wf-review/work.py record W --evidence before-failure.txt --evidence observed-result.txt
 python3 .agents/skills/wf-review/work.py check W
 python3 .agents/skills/wf-review/work.py review W
@@ -12,6 +12,8 @@ python3 .agents/skills/wf-review/work.py review W --answer review-answer.txt
 ```
 
 `record`로 원문만 먼저 남길 수 있다. 최초 요청은 작업 전체에 남는다. 검사할 때는 현재 계획만 보고 모든 후속 발화가 요구의 `source`나 `unchanged`에 연결됐는지 확인한다. 요구에 영향이 없는 질문은 계획에 `"unchanged": {"3":"현재 수량을 묻는 질문으로 판매 기준 유지"}`처럼 원문 번호와 이유를 남길 수 있다. 기존 계획의 재제출만으로 새 원문이 처리되지는 않는다. 선택한 설계와 적용 범위는 해당 요구에 `design`으로 남기고 승인한 원문 번호를 출처에 포함한다. [사용자 결정의 근거](record.md)는 같은 요구에 둔다.
+
+사용자가 앞선 제안을 가리켜 답할 때만 `--proposal`로 실제 제안과 범위를 담은 발췌 원문을 그 답 하나와 함께 보존한다. 사용자 발화 번호는 그대로다. 여러 제안이 섞여 무엇을 승인했는지 모르면 해당 변경은 미정이다. 직접 검토에서는 `verify.py prepare --request request.txt --request answer.txt --proposal 2=offer.txt`처럼 현재 검토의 답 번호를 지정한다. 제안은 검토할 자료이며 사용자 발화나 구현자의 자기평가로 대체하지 않는다.
 
 `record`는 계획만 교체할 수 있다. source는 원문 번호(1부터), base는 시작 커밋이며 상태는 확정·미정·미확인이다. 미정 요구는 다음 계획에서 삭제할 수 없다. 해소할 때는 선택이 생긴 뒤 받은 새 원문을 연결한다. 이전 답도 출처에 보존하되 답으로 정한 결과의 answer_turn은 새 답을 가리킨다. 같은 문장으로 다시 답했다면 `--reply-to Q1`으로 현재 질문을 지정한다. 지정한 경우 해당 질문에만 유효하며 한 답이 여러 선택을 정하면 질문마다 옵션을 반복한다. 답의 의미는 원문 대조와 독립 검토로 확인한다. 철회한 범위도 기대 결과에 남긴다. 검사 명령은 프로젝트 규칙과 요구에서 정한다.
 

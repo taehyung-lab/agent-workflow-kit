@@ -230,6 +230,14 @@ def record(work, args, events):
     previous = sources(events)
     incoming = [Path(path).read_bytes() for path in args.request]
     attachments = [(str(Path(path).resolve()), Path(path).read_bytes()) for path in args.evidence]
+    if args.proposal:
+        if not previous or len(incoming) != 1:
+            raise ValueError("제안은 앞선 요청 뒤 새 답 하나와 함께 기록한다")
+        path = Path(args.proposal[0]).resolve()
+        proposal = path.read_bytes()
+        if not proposal.decode('utf-8').strip():
+            raise ValueError("빈 제안은 기록하지 않는다")
+        attachments.append((str(path), proposal))
     if any(not raw.strip() for raw in incoming):
         raise ValueError('빈 원문은 기록하지 않는다')
     plan = validate(json.loads(Path(args.plan).read_text()), len(previous) + len(incoming)) if args.plan else current(events)
@@ -262,6 +270,8 @@ def record(work, args, events):
         with (work / name).open('xb') as stream:
             stream.write(raw)
         event['evidence'].append({'file': name, 'sha256': digest(raw), 'origin': origin})
+    if args.proposal:
+        event['evidence'][-1]['proposal_for'] = len(previous) + 1
     if args.plan:
         event['plan'] = plan
     append(work, event); events.append(event); render(work, events)
@@ -380,6 +390,8 @@ def review(work, args, events):
             item['stdout_stderr'] = Path(item['output']).read_text(encoding='utf-8', errors='replace')
     for event in frozen['history']:
         for item in event.get('evidence', []):
+            if 'proposal_for' in item:
+                continue  # 제안은 해당 답 앞에 한 번만 표시한다.
             item['content'] = (work / item['file']).read_text(encoding='utf-8', errors='replace')
     bundle.write_bytes(encoded(frozen))
     record_path = work / 'review-input.json'
@@ -395,12 +407,15 @@ def main():
     parser.add_argument('command', choices=['record', 'check', 'review'])
     parser.add_argument('work', type=Path)
     parser.add_argument('--request', action='append', default=[])
+    parser.add_argument('--proposal', action='append', default=[], help='후속 답이 가리킨 제안과 범위의 원문 파일')
     parser.add_argument('--plan')
     parser.add_argument('--reply-to', action='append', default=[], help='새 사용자 답이 해소하는 미정 질문 ID')
     parser.add_argument('--resolution-review', help='새 답 없이 잘못 표시한 미정을 정정할 독립 검토 회차 경로')
     parser.add_argument('--evidence', action='append', default=[], help='원문과 구분해 보존할 실제 검사·관찰 증거 파일')
     parser.add_argument('--answer')
     args = parser.parse_args()
+    if args.proposal and (args.command != 'record' or len(args.proposal) != 1 or not args.proposal[0]):
+        parser.error('--proposal은 record에서 답 하나에 한 번만 지정한다')
     work = args.work.resolve(); work.mkdir(parents=True, exist_ok=True)
     with (work / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
