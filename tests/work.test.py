@@ -88,6 +88,16 @@ class WorkTest(unittest.TestCase):
   for bad in [['--proposal','2='+str(offer)],['--proposal','3='+str(offer)],['--proposal','1='+str(offer)]]:
    cmd=args+bad if bad[1].startswith('2=') else args[:-2]+bad
    self.assertNotEqual(subprocess.run(cmd,cwd=self.repo,capture_output=True).returncode,0)
+  offer.write_text(' \n')
+  self.assertIn('비어 있는 제안',subprocess.run(args,cwd=self.repo,text=True,capture_output=True).stderr)
+
+ def test_review_without_proposal_gets_no_proposal_instruction(self):
+  reply=self.root/'reply.txt';reply.write_text('추천대로 해주세요.')
+  run=subprocess.run(['python3',str(TOOL.with_name('verify.py')),'prepare','--request',str(self.req),'--request',str(reply),'--output',str(self.req)],
+                     cwd=self.repo,text=True,capture_output=True,check=True)
+  prompt=Path(json.loads(run.stdout)['prompt_file']).read_text()
+  self.assertEqual(prompt.split('## 사용자 원문 2')[0].split('## 사용자 원문 1\n')[1].strip(),self.req.read_text().strip())
+  self.assertNotIn('제안 원문',prompt.split('## 필수 조건')[0])
 
  def test_record_replays_prior_proposal_not_later_file(self):
   self.assertEqual(self.record()[0],0)
@@ -106,13 +116,17 @@ class WorkTest(unittest.TestCase):
   rc,r=self.runwork('review')
   self.assertEqual(rc,0,r)
   prompt=Path(r['prompt_file']).read_text()
-  self.assertIn(before,prompt)
+  self.assertEqual(prompt.count(before),1)
   self.assertLess(prompt.index(before),prompt.index('## 사용자 원문 2'))
   self.assertIn(observation.read_text(),prompt)
   self.assertNotIn(observation.read_text(),prompt.split('## 사용자 원문 2')[0])
   self.assertNotIn(offer.read_text(),prompt)
   self.assertNotIn('## 사용자 원문 3',prompt)
   self.assertNotEqual(self.runwork('record','--proposal',str(offer),'--request',str(self.req),'--request',str(self.req))[0],0)
+  offer.write_text(' \n')
+  sources=len(self.runwork('check')[1].get('sources') or [])
+  self.assertNotEqual(self.runwork('record','--proposal',str(offer),'--request',str(self.req))[0],0)
+  self.assertEqual(len(self.runwork('check')[1].get('sources') or []),sources)
 
  def test_no_silent_replacement_of_proposal(self):
   self.assertEqual(self.record()[0],0)
