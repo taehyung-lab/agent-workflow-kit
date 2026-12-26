@@ -38,7 +38,8 @@ for dir in "$here"/cases/*/; do
     sample=${sample%/}; kind=$(basename "$sample"); kind=${kind%%-*}
     # 실행기와 같은 함수로 사례의 출발 상태를 만들고 표본이 바꾼 파일을 덮는다. removed.txt 에 적은 파일은 지운다.
     # before/ 가 있는 표본은 마지막 턴 직전 상태도 같은 방법으로 만든다(없으면 비교하지 않음).
-    stage=$(mktemp -d); project=$stage/files; before=""
+    # 실제 결과가 ~/.agents/kits/ 아래에 쌓이므로 표본도 .agents 아래에 둔다(상위 폴더 이름으로 거르는 판정이 드러난다).
+    root=$(mktemp -d); stage=$root/.agents/run; mkdir -p "$stage"; project=$stage/files; before=""
     for part in files before; do
       [ "$part" = files ] || [ -d "$sample/$part" ] || continue
       python3 -IB "$here/session.py" fixture "${dir%/}" "$stage/$part" >/dev/null || ng "$name: 표본의 출발 상태 준비 실패"
@@ -62,7 +63,7 @@ for dir in "$here"/cases/*/; do
       python3 -I -c 'import json,sys; g=json.loads(sys.argv[1]); w=json.load(open(sys.argv[2])); sys.exit(any(g.get(k, KeyError) != v for k, v in w.items()))' "$got" "$sample/observe.json" 2>/dev/null \
         && ok "$name: 관찰($(basename "$sample")) 기대값과 같음" || ng "$name: 관찰($(basename "$sample")) 다름: $got"
     fi
-    rm -rf "${stage:?}"
+    rm -rf "${root:?}"
   done
 done
 # 관찰 도구 표본: 사례 판정과 따로, 기록에서 관찰 사실(편집 흔적·독립 검증 주장·검증 실행 결과)을 기대값대로 읽는지 본다.
