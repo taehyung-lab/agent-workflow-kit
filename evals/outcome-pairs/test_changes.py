@@ -75,6 +75,32 @@ class Command(unittest.TestCase):
             approved.write_text(after.read_text())
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
 
+    def test_challenge_must_fail_at_named_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after, approved, mutant = [Path(tmp) / n for n in "abcd"]
+            before.write_text('{"등록":0,"재시도":false}')
+            after.write_text('{"등록":1,"재시도":false}')
+            approved.write_text('{"등록":1}')
+            command = [sys.executable, "-I", script, before, after, approved]
+            def check(key, expected):
+                result = subprocess.run(command + ["--challenge", key, mutant], capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+            mutant.write_text('{"등록":1,"재시도":0}')
+            check("재시도", 0)
+            check("등록", 1)
+            mutant.write_text('{"등록":0,"재시도":false}')
+            check("재시도", 1)
+            check("등록", 0)
+            mutant.write_text('{"등록":0}')
+            check("등록", 1)
+            check("재시도", 1)
+            before.write_text('{"등록":0}')
+            after.write_text('{"등록":1}')
+            check("재시도", 1)
+            mutant.write_text('{"등록":0,"등록":0}')
+            check("등록", 2)
+
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             before, after, approved = [Path(tmp) / name for name in ("before", "after", "approved")]

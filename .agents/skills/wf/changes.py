@@ -56,9 +56,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("before", "after", "approved"):
         parser.add_argument(label, type=Path)
+    parser.add_argument("--challenge", nargs=2, action="append", default=[],
+                        metavar=("OBSERVATION", "MUTANT"))
     args = parser.parse_args()
     try:
-        differences = compare(load(args.before), load(args.after), load(args.approved))
+        before, after, approved = map(load, (args.before, args.after, args.approved))
+        differences = compare(before, after, approved)
+        for index, (name, path) in enumerate(args.challenge, 1):
+            mutant = load(Path(path))
+            if mutant.keys() != before.keys() or name not in before:
+                differences.setdefault(name, f"오류 사본 {index} 관찰 범위 불일치")
+            elif name not in compare(before, mutant, approved):
+                differences.setdefault(name, f"오류 사본 {index}에서 지정한 차이 없음")
     except (ValueError, OSError, RecursionError, InvalidOperation) as exc:
         print(f"비교 불가 ({type(exc).__name__})", file=sys.stderr)
         return 2
