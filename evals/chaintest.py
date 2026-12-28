@@ -22,12 +22,11 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 자연어 요청은 미정인 판단에 해당하는 역할로 바로 간다.
+# 1. AGENTS.md 는 늘 적용하는 약속이다. 스킬별 결과는 각 description 에만 두고, 여기서는 필수 검토로 가는 길만 가리킨다.
 roles = set(ENTRY)
-entry_links = re.findall(r"\[([^\]]+)\]\(\.agents/skills/([\w-]+)/SKILL\.md\)", region)
-expected_links = [("요구", "wf-define"), ("분석", "wf-improve"), ("설계", "wf-design"), ("wf-review", "wf-review")]
-if sorted(entry_links) != sorted(expected_links):
-    bad.append(f"AGENTS.md 역할 연결 확인 필요: {entry_links}")
+found = set(re.findall(r"(?<![A-Za-z0-9])wf(?:-[a-z]+)?", region)) & roles
+if found != {"wf-review"}:
+    bad.append(f"AGENTS.md 키트 영역은 wf-review 만 가리킨다: {sorted(found)}")
 for name in ENTRY:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
