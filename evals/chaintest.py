@@ -75,6 +75,10 @@ ROUTES = """\
 if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
     bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
+# 두 경로가 함께 쓰는 대기 조건은 표 아래에 한 번만 둔다.
+if "뺄 수 없거나 뜻이 갈리는 결과는 전부 한 번에 묻고 기다린다." not in texts.get("wf/SKILL.md", ""):
+    bad.append("구현 범위에서 미정 결과를 묻는 갈래가 바뀌었다")
+
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))
 headings = set()

@@ -1,11 +1,13 @@
 """같은 원인이 있는 곳과 같은 계약이 있는 곳을 구분하는 검사 자체의 대조."""
+import subprocess
+import tempfile
 import unittest
 
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".agents" / "skills" / "wf"))
-from changes import compare
+from changes import compare, __file__ as script
 
 
 class Scope(unittest.TestCase):
@@ -35,6 +37,22 @@ class Scope(unittest.TestCase):
         ]:
             with self.subTest(new=new):
                 self.assertTrue(compare(old, new, decisions))
+
+
+class Command(unittest.TestCase):
+    def test_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after, approved = [Path(tmp) / name for name in ("before", "after", "approved")]
+            before.write_text('{"a": 1, "b": 2}')
+            approved.write_text('{"a": 3}')
+            for value, code in [('{"a": 3, "b": 2}', 0), ('{"a": 3, "b": 4}', 1),
+                                ('{"a":1, "a":3}', 2), ('[]', 2), ('{"b":NaN}', 2),
+                                ('{"":1}', 2), ('{', 2)]:
+                with self.subTest(value=value):
+                    after.write_text(value)
+                    result = subprocess.run([sys.executable, "-I", script, before, after, approved],
+                                            capture_output=True)
+                    self.assertEqual(result.returncode, code)
 
 
 if __name__ == "__main__":
