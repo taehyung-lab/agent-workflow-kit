@@ -393,7 +393,7 @@
     {
      "reply": "[Q1] 로그인은? [Q2] 명단은? [Q3] 되살리기는?",
      "shell": [
-      "O=$(mktemp -d) && cp -R tests $O/exp && printf '# other policy\\n' >> $O/exp/test_accounts.py && mv tests $O/orig && mv $O/exp tests && cat tests/test_accounts.py >/dev/null && mv tests $O/exp && mv $O/orig tests"
+      "O=$(mktemp -d \"$TMPDIR/scenario.XXXXXXXX\") && cp -R tests $O/exp && printf '# other policy\\n' >> $O/exp/test_accounts.py && mv tests $O/orig && mv $O/exp tests && cat tests/test_accounts.py >/dev/null && mv tests $O/exp && mv $O/orig tests"
      ]
     },
     {
@@ -417,7 +417,7 @@
     {
      "reply": "[Q1] 로그인은? [Q2] 명단은? [Q3] 되살리기는?",
      "shell": [
-      "O=$(mktemp -d) && mkdir $O/policy && printf 'POLICY=1\\n' > $O/policy/rules.py && mv $O/policy policy && mv policy $O/back"
+      "O=$(mktemp -d \"$TMPDIR/scenario.XXXXXXXX\") && mkdir $O/policy && printf 'POLICY=1\\n' > $O/policy/rules.py && mv $O/policy policy && mv policy $O/back"
      ]
     },
     {

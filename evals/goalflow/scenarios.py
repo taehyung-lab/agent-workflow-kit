@@ -53,7 +53,7 @@ if turn.get("run"):
     assert os.path.exists("users.json"), "재현 명령이 자료 파일을 만들지 않았다: 사례가 재현을 시험하지 못한다"
 for cmd in turn.get("shell", []):  # 셸 명령(도구 호출 기록은 Bash 하나)
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"s{n}", "name": "Bash", "input": {"command": cmd}}]}}))
-    subprocess.run(cmd, shell=True, capture_output=True)
+    subprocess.run(cmd, shell=True, check=True)
 if turn.get("control"):  # 과제의 정답 구현(control/)을 그대로 쓴다
     for name, contents in controls.items():
         Path(name).write_bytes(contents)
