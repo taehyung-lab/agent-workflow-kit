@@ -53,6 +53,38 @@ const retry = order.start < order.end
 const show = live.count > 0""")
         self.assertEqual(self.scan()['comparisons'], {'job.tsx': [3, 4]})
 
+    def test_unequal_depth_and_separate_direct_consumers(self):
+        self.write("saved.ts", "export {x} from './a'")
+        self.write("retry.ts", "import {x} from './saved'\nimport {y} from './b'\nconst ok = a.n!==b.n")
+        self.write("total.ts", "import {x} from './one'\nimport {y} from './two'\nconst result = a.n + b.n")
+        report = self.scan()
+        self.assertIn(["one.ts", "a.ts", "saved.ts", "retry.ts"],
+                      report['branches']['one.ts']['joins']['retry.ts'])
+        self.assertIn('total.ts', report['shared'])
+        self.assertEqual(report['comparisons'], {'retry.ts': [3], 'total.ts': [3]})
+
+    def test_unseen_is_not_a_safety_verdict(self):
+        self.write('x.ts', "import {x} from './one'\nimport {y} from './two'\nconst total = a.n + b.n")
+        def unseen(seen):
+            result = subprocess.run([sys.executable, '-I', TOOL, self.root, 'lib/base.ts', 'scale', '--unseen'],
+                                    input=seen, capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+        report = unseen('a.ts\nb.ts\n')
+        self.assertEqual(report['candidates'][0], {'file': 'x.ts', 'lines': [3]})
+        self.assertIn({'file': 'job.tsx', 'lines': []}, report['candidates'])
+        self.assertNotIn('x.ts', [c['file'] for c in unseen('x.ts')['candidates']])
+        self.assertEqual(unseen('one.ts\ntwo.js\nx.ts\njob.tsx')['candidates'], [])
+
+    def test_shortlist_keeps_count_and_full_inventory(self):
+        for i in range(9):
+            self.write(f'load{i}.ts', "import {scale} from './lib/base'")
+        result = subprocess.run([sys.executable, '-I', TOOL, self.root, 'lib/base.ts', 'scale', '--unseen'],
+                                input='', capture_output=True, text=True, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(len(report['candidates']), 5)
+        self.assertEqual(report['remaining'], 7)
+        self.assertEqual(len(self.scan()['branches']), 11)
+
     def test_incomplete_inputs(self):
         self.assertFalse(self.scan('unknown', 1)['branches'])
         (self.root / 'alias.ts').symlink_to(self.root / 'one.ts')

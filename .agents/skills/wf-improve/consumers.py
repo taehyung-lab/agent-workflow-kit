@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts")
 SKIP = {".git", ".agents", "node_modules", "dist", "build", ".next", "coverage"}
@@ -51,9 +52,10 @@ def resolve(owner, spec, inventory):
                 return prefix + suffix
 
 
-def joins(start, users):
+def joins(start, users, origins=None):
     """Keep one shortest path per first hop and show where separate paths first meet."""
-    queue = deque([[start, child] for child in sorted(users[start]) if child != start])
+    children = users[start] if origins is None else origins
+    queue = deque([[start, child] for child in sorted(children) if child != start])
     paths = defaultdict(dict)
     while queue:
         path = queue.popleft()
@@ -115,9 +117,31 @@ def scan(root, source, symbol):
                     direct.add(owner)
     branches = {p: joins(p, users) for p in sorted(direct)}
     meetings = {name for branch in branches.values() for name in branch["joins"]}
-    return {"files": len(inventory), "branches": branches,
+    shared = joins(source, users, direct)["joins"] if len(direct) > 1 else {}
+    meetings.update(shared)
+    return {"files": len(inventory), "branches": branches, "shared": shared,
             "comparisons": {p: comparisons[p] for p in sorted(meetings & comparisons.keys())},
             "unchecked": sorted(unchecked)}
+
+
+def unseen(report, seen):
+    # Show compact locations for follow-up. A file read is not verification.
+    branches = report["branches"]
+    local = {name for branch in branches.values() for name in branch["joins"]}
+    meetings = local | report["shared"].keys()
+    comparisons = report["comparisons"]
+
+    def priority(name):
+        # Convergence within one consumer is more specific than an application-wide join.
+        test = bool(re.search(r"\.(test|spec)\.", name))
+        return (name not in comparisons, test, name not in local, name not in meetings, name)
+
+    names = sorted((meetings | branches.keys()) - seen, key=priority)
+    limit = 5
+    return {"candidates": [{"file": name, "lines": comparisons.get(name, [])}
+                           for name in names[:limit]],
+            "remaining": max(0, len(names) - limit),
+            "unchecked": report["unchecked"]}
 
 
 if __name__ == "__main__":
@@ -125,10 +149,13 @@ if __name__ == "__main__":
     parser.add_argument('root', type=Path)
     parser.add_argument('source')
     parser.add_argument('symbol')
+    parser.add_argument('--unseen', action='store_true',
+                        help='read already inspected root-relative file names from stdin, one per line')
     args = parser.parse_args()
     try:
         result = scan(args.root, args.source, args.symbol)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(json.dumps(result, ensure_ascii=False))
+    output = unseen(result, set(sys.stdin.read().splitlines())) if args.unseen else result
+    print(json.dumps(output, ensure_ascii=False))
     raise SystemExit(0 if result['branches'] else 1)
