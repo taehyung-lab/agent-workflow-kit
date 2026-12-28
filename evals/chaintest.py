@@ -66,8 +66,8 @@ for owner, destinations in handoffs.items():
 ROUTES = """\
 | 맡긴 일 | 먼저 여는 역할 | 그 결과로 |
 | --- | --- | --- |
-| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. |
-| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | 이어서 고친다. 사용자가 말한 바른 결과도 정한 문장이다. 바른 결과를 알 수 없을 때만 묻고 끝낸다. |
+| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 바꿀 결과와 지킬 결과로 아래 구현 범위를 정한다. |
+| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md) | 원인과 함께 움직인 건을 가지고 wf-define에서 구현 범위를 정한다. |
 | 원인이나 나아질 점을 찾는다 | wf-improve | 보고에서 끝낸다. |
 | 방법이나 구조를 고른다 | [wf-design](../wf-design/SKILL.md) | 추천에서 끝낸다. |
 | 만든 것을 검토한다 | [wf-review](../wf-review/SKILL.md) | 보고에서 끝낸다. |
