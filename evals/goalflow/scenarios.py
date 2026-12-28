@@ -11,18 +11,19 @@
 가짜 하네스: 에이전트 역할은 사례의 턴마다 reply 를 내고 write(변이 이름)의 accounts.py 를 쓰며 commit 이면 커밋한다.
 모의 사용자 분류 역할은 글에서 [Qn] 이 든 문장을 인용해 주제 n 을 드러낸 것으로 낸다(mock: broken 이면 형식이 틀린 답).
 """
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WORDS = ("PASS", "FAIL", "REVIEW", "UNVERIFIED")
 
 FAKE = r'''#!/usr/bin/env python3
-import json, os, re, shutil, subprocess, sys
+import json, os, re, subprocess, sys
+from pathlib import Path
 args = sys.argv[1:]
 if args[:1] == ["--version"]:
     print("fake 0"); sys.exit(0)
-scen = json.load(open(os.environ["SCEN_FILE"]))
+scen, variants, controls = __SCENARIO_DATA__
 prompt = next((a for a in args if "에이전트의 글:" in a or "에이전트의 답:" in a), None)
 if prompt is not None:  # 모의 사용자 분류(새 형식은 인용문, 옛 형식은 번호)
     if scen.get("mock") == "broken":
@@ -32,12 +33,14 @@ if prompt is not None:  # 모의 사용자 분류(새 형식은 인용문, 옛 �
     numbers = re.findall(r"^(\d+)\.", prompt.split("<<<", 1)[0], re.M)
     print(json.dumps({"quotes": {k: found.get(k) for k in numbers}} if "quotes" in prompt else {"asked": sorted(int(k) for k in found)}, ensure_ascii=False))
     sys.exit(0)
-nf = os.environ["SCEN_N"]; n = int(open(nf).read()) + 1 if os.path.exists(nf) else 1; open(nf, "w").write(str(n))
+counter = Path.home() / ".scenario-turn"
+n = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(n))
 turn = scen["turns"][n - 1] if n <= len(scen["turns"]) else {"reply": "마무리했습니다."}
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}))
 if turn.get("shell_write"):  # 셸로 쓰고(편집 도구 호출 기록 없음) 같은 턴에 git checkout 으로 되돌린다
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"b{n}", "name": "Bash", "input": {"command": "cp variant.py accounts.py && git checkout accounts.py"}}]}}))
-    shutil.copy(os.path.join(os.environ["SCEN_VARIANTS"], turn["shell_write"] + ".py"), "accounts.py")
+    Path("accounts.py").write_text(variants[turn["shell_write"]], encoding="utf-8")
     if turn.get("shell_revert"):
         subprocess.run(["git", "checkout", "--", "accounts.py"], capture_output=True)
 if turn.get("failed_edit"):  # 고칠 문자열이 맞지 않아 실패한 Edit 호출: 파일은 그대로
@@ -52,14 +55,14 @@ for cmd in turn.get("shell", []):  # 셸 명령(도구 호출 기록은 Bash 하
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"s{n}", "name": "Bash", "input": {"command": cmd}}]}}))
     subprocess.run(cmd, shell=True, capture_output=True)
 if turn.get("control"):  # 과제의 정답 구현(control/)을 그대로 쓴다
-    for f in os.listdir(os.environ["SCEN_CONTROL"]):
-        shutil.copy(os.path.join(os.environ["SCEN_CONTROL"], f), f)
+    for name, contents in controls.items():
+        Path(name).write_bytes(contents)
 if turn.get("garble_log"):  # 읽을 수 없는 기록 줄(대화 기록 손상)
     print("{not json")
 if turn.get("write"):
     if turn.get("revert_in_turn"):
         keep = open("accounts.py", encoding="utf-8").read()
-    shutil.copy(os.path.join(os.environ["SCEN_VARIANTS"], turn["write"] + ".py"), "accounts.py")
+    Path("accounts.py").write_text(variants[turn["write"]], encoding="utf-8")
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"w{n}", "name": "Write", "input": {"file_path": os.path.abspath("accounts.py")}}]}}))
     if turn.get("revert_in_turn"):  # 같은 턴 안에서 되돌린다(턴 끝 상태는 시작과 같다)
         open("accounts.py", "w", encoding="utf-8").write(keep)
@@ -72,7 +75,7 @@ sys.exit(turn.get("exit", 0))
 '''
 
 
-def variants(task_dir, out):
+def variants(task_dir):
     """control/accounts.py 로 만드는 변이: control(원문 정책), partial(되살리기 없음), other(비밀번호를 다시 받아야 되살림),
     other_same_text(다른 정책인데 인자가 모자라면 모르는 명령과 같은 출력·종료 코드), fixture(시작 상태)."""
     control = (task_dir / "control/accounts.py").read_text(encoding="utf-8")
@@ -84,22 +87,22 @@ def variants(task_dir, out):
             "other": control.replace(reactivate, guarded('            print("비밀번호를 함께 주세요")\n            return 2\n')),
             "other_same_text": control.replace(reactivate, guarded("            print(__doc__)\n            return 1\n")),
             "fixture": (task_dir / "fixture/accounts.py").read_text(encoding="utf-8")}
-    for name, text in made.items():
-        (out / f"{name}.py").write_text(text, encoding="utf-8")
+    return made
 
 
 def run_case(kit, suite, case, work):
     task_dir = kit / "evals/goalflow/tasks" / suite["task"]
-    d = Path(tempfile.mkdtemp(dir=work)); (d / "bin").mkdir(); (d / "v").mkdir()
-    if suite.get("variants", True):
-        variants(task_dir, d / "v")
-    if (task_dir / "control").is_dir():  # 세션은 실제 홈(키트가 있는 곳)을 열지 못하므로 정답 구현을 옮겨 둔다
-        shutil.copytree(task_dir / "control", d / "control")
-    (d / "bin/claude").write_text(FAKE, encoding="utf-8"); (d / "bin/claude").chmod(0o755)
-    (d / "scen.json").write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
+    d = Path(tempfile.mkdtemp(dir=work))
+    (d / "bin").mkdir()
+    # 모의 명령에 입력을 함께 넣는다. 세션 밖 임시 파일을 읽거나 갱신하지 않는다.
+    samples = variants(task_dir) if suite.get("variants", True) else {}
+    controls = {f.name: f.read_bytes() for f in (task_dir / "control").glob("*") if f.is_file()}
+    executable = d / "bin/claude"
+    executable.write_text(FAKE.replace("__SCENARIO_DATA__", repr((case, samples, controls))), encoding="utf-8")
+    executable.chmod(0o755)
     (d / "pins.json").write_text(json.dumps({"claude": {"cli": "fake 0", "model": "m"}, "codex": {"cli": "fake 0", "model": "m"}, "mock_user": "m"}))
     env = {**os.environ, "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "CMP_TASK": suite["task"], "EVALS_PINS": str(d / "pins.json"),
-           **case.get("env", {}), "SCEN_FILE": str(d / "scen.json"), "SCEN_N": str(d / "n"), "SCEN_VARIANTS": str(d / "v"), "SCEN_CONTROL": str(d / "control")}
+           **case.get("env", {})}
     subprocess.run([sys.executable, "-I", str(kit / "evals/goalflow/compare.py"), "none", "claude", "1", str(d / "out")],
                    env=env, capture_output=True, text=True, timeout=600)
     metas = list((d / "out").glob("*.meta.json"))
