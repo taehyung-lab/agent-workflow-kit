@@ -27,12 +27,14 @@ class WorkflowTest(unittest.TestCase):
             ('정상', original),
             ('역할 교환', original.replace('wf-define', 'TEMP').replace('wf-review', 'wf-define').replace('TEMP', 'wf-review')),
             ('추천 뒤 실행', original.replace('추천에서 끝낸다', '추천 뒤 바로 구현한다')),
-            ('묻지 않고 만들기', original.replace('전부 한 번에 묻고 기다린다', '묻지 않고 바로 만든다')),
-            ('묻는 갈래 삭제', original.replace('뺄 수 없거나 뜻이 갈리는 결과는 전부 한 번에 묻고 기다린다.', '')),
-            ('고장 조사 뒤 성급한 실행', original.replace('원인과 함께 움직인 건을 가지고 wf-define에서 구현 범위를 정한다.', '곧바로 고친다.')),
+            ('묻지 않고 만들기', original.replace('있으면 묻고 끝낸다. 없으면 이어서', '있어도 묻지 않고 이어서')),
+            ('묻는 갈래 삭제', original.replace(' 바른 결과를 알 수 없을 때만 묻고 끝낸다.', '')),
             ('보고 뒤 수정', original.replace('보고에서 끝낸다.', '보고에서 끝낸다. 이어서 고친다.')),
             ('행 삭제', original.replace('| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |\n', '')),
             ('변경 비교 연결 누락', original.replace('[변경 비교](changes.md)', '변경 비교')),
+            ('사용처 탐색 연결 누락', original.replace('[처음 예상한 영향 밖](../wf-improve/criteria.md)', '처음 예상한 영향 밖')),
+            ('결정 질문 삭제', '\n'.join(l for l in original.split('\n') if not l.startswith('4. **결정**'))),
+            ('대안을 결정보다 먼저', original.replace('**결정**', 'TEMP').replace('**대안**', '**결정**').replace('TEMP', '**대안**')),
             ('링크 삭제', original.replace('[wf-define](../wf-define/SKILL.md)', '요구 정리')),
         ]:
             with self.subTest(name=name):
