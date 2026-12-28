@@ -15,6 +15,7 @@ class ImprovementScenarios(unittest.TestCase):
             project = Path(directory)
             for file in FIXTURE.glob("*.py"):
                 shutil.copy(file, project)
+            shutil.copy(FIXTURE.parent / "retry.py", project / "test_retry.py")
             path = project / "booking.py"
             if old:
                 source = path.read_text()
@@ -22,7 +23,7 @@ class ImprovementScenarios(unittest.TestCase):
                 path.write_text(source.replace(old, new, 1))
             result = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover"],
                                     cwd=project, capture_output=True, text=True)
-            self.assertIn("Ran 3 tests", result.stderr)
+            self.assertIn("Ran 4 tests", result.stderr)
             if failed:
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(("ERROR: " if error else "FAIL: ") + failed, result.stderr)
@@ -50,6 +51,20 @@ class ImprovementScenarios(unittest.TestCase):
     def test_resending_successes(self):
         self.check_fixture('if saved[key] != value:', 'if True:',
                            'test_retry_with_and_without_new_edits')
+
+    def test_retrying_reverted_failure(self):
+        self.check_fixture("""if saved[key] != value:
+            if send(key, value):
+                saved[key] = value
+            else:
+                failed.append(key)""", """if saved[key] != value or key in getattr(send, "retry", set()):
+            send.retry = getattr(send, "retry", set())
+            if send(key, value):
+                send.retry.discard(key)
+                saved[key] = value
+            else:
+                send.retry.add(key)
+                failed.append(key)""", "test_reverting_after_partial_save")
 
     def test_skipping_reedited_ticket(self):
         # 오류 사본은 성공한 항목의 값이 아니라 항목 이름만 기억한다.
