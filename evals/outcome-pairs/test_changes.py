@@ -27,6 +27,12 @@ class Scope(unittest.TestCase):
         self.assertIn("기존", compare(self.before, broad, self.approved))
         self.assertEqual(compare(self.before, broad, dict(self.approved, 기존=2)), {})
 
+    def test_approved_falsy_values(self):
+        for value in [0, False, "", [], {}, None]:
+            with self.subTest(value=value):
+                self.assertEqual(compare({"v": 5}, {"v": value}, {"v": value}), {})
+                self.assertIn("v", compare({"v": 5}, {"v": 5}, {"v": value}))
+
     def test_missing_or_unexpected_observation_is_not_success(self):
         for old, new, decisions in [
             (self.before, self.approved, self.approved),
@@ -40,6 +46,17 @@ class Scope(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
+    def test_preserve_numeric_precision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after, approved = [Path(tmp) / name for name in ("before", "after", "approved")]
+            before.write_text('{"balance": [100000000000000.01]}')
+            after.write_text('{"balance": [100000000000000.02]}')
+            approved.write_text('{}')
+            command = [sys.executable, "-I", script, before, after, approved]
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            approved.write_text(after.read_text())
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             before, after, approved = [Path(tmp) / name for name in ("before", "after", "approved")]
