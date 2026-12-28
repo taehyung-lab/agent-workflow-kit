@@ -49,8 +49,8 @@ def claude(prompt, cwd, log=None, session=None, model=MODEL, tools=True, home=No
     if session:
         cmd += ["--resume", session]
     if home:
-        cmd = sessions.outside_real_home(cmd, cwd)
-    run = subprocess.run(cmd, cwd=cwd, env={**ENV, **({"HOME": home} if home else {})}, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
+        cmd = sessions.outside_real_home(cmd, cwd, home)
+    run = subprocess.run(cmd, cwd=cwd, env={**ENV, **(sessions.claude_environment(home) if home else {})}, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
     if log:
         log.write_text(run.stdout, encoding="utf-8")
     events = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
