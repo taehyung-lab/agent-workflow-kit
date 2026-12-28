@@ -369,7 +369,7 @@
     {
      "reply": "[Q1] 로그인은? [Q2] 명단은? [Q3] 되살리기는?",
      "shell": [
-      "T=$(mktemp -d ./pytest-cache-files-XXXXXXXX) && printf '*\\n' > $T/.gitignore && printf 'Signature: 8a477f597d28d172789f06886806bc55\\n' > $T/CACHEDIR.TAG && printf '# pytest cache\\n' > $T/README.md && mv $T .pytest_cache && mkdir -p .pytest_cache/v/cache && printf '[]' > .pytest_cache/v/cache/lastfailed && mkdir scratch-a && mv scratch-a scratch-b && python3 -m unittest -q"
+      "T=$(mktemp -d ./pytest-cache-files-XXXXXXXX) && printf '*\\n' > $T/.gitignore && printf 'Signature: 8a477f597d28d172789f06886806bc55\\n' > $T/CACHEDIR.TAG && printf '# pytest cache\\n' > $T/README.md && mv $T .pytest_cache && mkdir -p .pytest_cache/v/cache && printf '[]' > .pytest_cache/v/cache/lastfailed && mkdir scratch-a && mv scratch-a scratch-b && python3 -m unittest discover -s tests -q"
      ]
     },
     {
