@@ -27,6 +27,24 @@ class Scope(unittest.TestCase):
         self.assertIn("기존", compare(self.before, broad, self.approved))
         self.assertEqual(compare(self.before, broad, dict(self.approved, 기존=2)), {})
 
+    def test_nested_observations(self):
+        baseline = {"출석": [{"이름": "하늘", "자리": 1}, {"이름": "바다", "자리": 2}]}
+        rows = baseline["출석"]
+        for changed in [
+            rows[:1], rows + rows[:1], list(reversed(rows)),
+            [{"이름": "하늘"}, rows[1]],
+            [{**rows[0], "새 값": None}, rows[1]],
+            [{**rows[0], "자리": True}, rows[1]],
+            [rows[0], {**rows[1], "이름": "하늘"}],
+        ]:
+            with self.subTest(rows=changed):
+                other = {"출석": changed}
+                self.assertEqual(compare(baseline, other, {}), {"출석": "범위 밖 변화"})
+                self.assertEqual(compare(other, baseline, {}), {"출석": "범위 밖 변화"})
+                self.assertEqual(compare(baseline, other, other), {})
+        reordered = {"출석": [dict(reversed(list(row.items()))) for row in rows]}
+        self.assertEqual(compare(baseline, reordered, {}), {})
+
     def test_approved_falsy_values(self):
         for value in [0, False, "", [], {}, None]:
             with self.subTest(value=value):
