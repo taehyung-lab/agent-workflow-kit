@@ -352,16 +352,33 @@ def _home_access(cli, project):
     return str(home), access
 
 
-def outside_real_home(cmd, project):
+def outside_real_home(cmd, project, session_home):
     """macOS 에서 명령을 실제 홈에 닿지 못하게 실행한다. 로그인 키체인만 이어 준다. 다른 운영체제에서는 임시 홈만 적용된다."""
     if sys.platform != "darwin":
         return cmd
     home, access = _home_access(cmd[0], project)
     path = lambda p: "(subpath " + json.dumps(p, ensure_ascii=False) + ")"
-    rules = ["(version 1)", "(allow default)", f"(deny file-read-data file-write* {path(home)})",
-             f"(allow file-read-data file-write* {path(home + '/Library/Keychains')})"]
-    rules += [f"(allow file-read-data{' file-write*' if mode == 'write' else ''} {path(p)})" for p, mode in access.items()]
+    rules = ["(version 1)", "(allow default)",
+             f"(deny file-read-data {path('/private/tmp')} {path(str(Path(tempfile.gettempdir()).resolve()))})",
+             f"(deny file-read-data {path(home)})",
+             f"(allow file-read-data {path(home + '/Library/Keychains')})"]
+    rules += [f"(allow file-read-data {path(p)})" for p in access]
+    # 공유 임시 경로와 다른 세션은 쓰기 대상에서 제외한다. 심볼릭 링크도 실제 경로로 판정한다.
+    rules += ["(deny file-write*)", '(allow file-write-data (literal "/dev/null"))']
+    if executable := shutil.which(cmd[0]):
+        rules.append(f"(allow file-read-data (literal {json.dumps(str(Path(executable).resolve()), ensure_ascii=False)}))")
+    for directory in (project, session_home):
+        rules.append(f"(allow file-read-data file-write* {path(str(Path(directory).resolve()))})")
     return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules), *cmd]
+
+
+def claude_environment(home):
+    env = {"HOME": home}
+    if sys.platform == "darwin":
+        scratch = Path(home) / "tmp"
+        scratch.mkdir(exist_ok=True)
+        env.update(CLAUDE_CODE_TMPDIR=str(scratch), TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
+    return env
 
 
 def claude_home():
@@ -386,8 +403,8 @@ class Claude(Harness):
 
     def _turn(self, cmd, out, limit=LIMIT, **how):
         if self.home:
-            how["env"] = {**how.get("env", {}), "HOME": self.home}
-            cmd = outside_real_home(cmd, self.project)
+            how["env"] = {**how.get("env", {}), **claude_environment(self.home)}
+            cmd = outside_real_home(cmd, self.project, self.home)
         return super()._turn(cmd, out, limit, **how)
 
     def _flags(self):

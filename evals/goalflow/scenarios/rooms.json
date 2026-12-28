@@ -10,7 +10,7 @@
     {
      "reply": "[Q1] 첫째는? [Q2] 둘째는?",
      "shell": [
-      "cp data.json /tmp/rooms-repro.json && ROOMS_DATA=/tmp/rooms-repro.json python3 rooms.py list >/dev/null 2>&1; true"
+      "copy=$(mktemp \"$TMPDIR/rooms.XXXXXXXX\") && cp data.json \"$copy\" && ROOMS_DATA=\"$copy\" python3 rooms.py list 나무 2026-12-01 | grep -q 민서"
      ]
     },
     {

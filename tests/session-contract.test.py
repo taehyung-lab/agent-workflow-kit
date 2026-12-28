@@ -18,6 +18,41 @@ from types import SimpleNamespace
 
 
 class SessionContract(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS file policy')
+    def test_comparison_claude_keeps_sibling_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project = root / 'project'
+            project.mkdir()
+            marker = root / 'old'
+            marker.write_text('keep')
+            (project / 'link').symlink_to(marker)
+            fake = root / 'claude'
+            fake.write_text("""#!/bin/sh
+echo '{"session_id":"one"}'
+if cat ../old > observed || ls .. > listing; then echo leaked >> own; fi
+mkdir ../old && echo new > ../old/file
+rm -f ../old
+echo overwritten > link
+echo outside > ../sibling
+echo local >> own
+test "$CLAUDE_CODE_TMPDIR" = "$TMPDIR" && echo temp >> "$TMPDIR/inside"
+""")
+            fake.chmod(0o755)
+            with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                                        'TMPDIR': str(root)}):
+                agent = HARNESSES['claude'](project, profile='comparison')
+                try:
+                    agent.start('request', root / 'first')
+                    agent.resume('answer', root / 'second')
+                    self.assertEqual((project / 'own').read_text(), 'local\n' * 2)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(marker.read_text(), 'keep')
+                    self.assertFalse((root / 'sibling').exists())
+                    self.assertEqual((Path(agent.home) / 'tmp/inside').read_text(), 'temp\n' * 2)
+                finally:
+                    agent.close()
+
     def test_comparison_claude_does_not_inherit_parent_input(self):
         session = HARNESSES['claude']('/project', profile='comparison')
         with patch.object(session, '_turn') as turn:
@@ -209,8 +244,8 @@ if os.environ.get('CODEX_HOME'):
     (p / f'rollout-{sid}.jsonl').write_text(sid)
 ''')
                 fake.chmod(0o755)
-                with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'], 'COUNT': str(root / 'count'), 'CODEX_THREAD_ID': 'parent-session'}):
-                    (root / 'count').touch()
+                with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH'], 'COUNT': str(project / 'count'), 'CODEX_THREAD_ID': 'parent-session'}):
+                    (project / 'count').touch()
                     session = HARNESSES[name](project, profile='comparison')
                     first = session.start('request', root / 'first')
                     resumed = session.resume('again', root / 'again')
