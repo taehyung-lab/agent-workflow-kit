@@ -92,9 +92,17 @@ class Command(unittest.TestCase):
             mutant.write_text('{"등록":0,"재시도":false}')
             check("재시도", 1)
             check("등록", 0)
-            for names in [("등록", "재시도"), ("재시도", "등록")]:
-                both = command + ["--challenge", names[0], mutant, "--challenge", names[1], mutant]
-                self.assertEqual(subprocess.run(both, capture_output=True).returncode, 1)
+            retry = Path(tmp) / "retry"
+            retry.write_text('{"등록":1,"재시도":true}')
+            for first in (mutant, retry):
+                for second in (mutant, retry):
+                    for left in ("등록", "재시도"):
+                        for right in ("등록", "재시도"):
+                            both = command + ["--challenge", left, first, "--challenge", right, second]
+                            targets = {mutant: "등록", retry: "재시도"}
+                            valid = targets[first] == left and targets[second] == right
+                            with self.subTest(first=first, second=second, left=left, right=right):
+                                self.assertEqual(subprocess.run(both, capture_output=True).returncode, int(not valid))
             after.write_text('{"등록":1,"재시도":true}')
             check("등록", 1)
             after.write_text('{"등록":1,"재시도":false}')
