@@ -66,8 +66,8 @@ for owner, destinations in handoffs.items():
 ROUTES = """\
 | 맡긴 일 | 먼저 여는 역할 | 그 결과로 |
 | --- | --- | --- |
-| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 바꿀 결과와 지킬 결과로 아래 구현 범위를 정한다. |
-| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md) | 원인과 함께 움직인 건을 가지고 wf-define에서 구현 범위를 정한다. |
+| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. |
+| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | 이어서 고친다. 사용자가 말한 바른 결과도 정한 문장이다. 바른 결과를 알 수 없을 때만 묻고 끝낸다. |
 | 원인이나 나아질 점을 찾는다 | wf-improve | 보고에서 끝낸다. |
 | 방법이나 구조를 고른다 | [wf-design](../wf-design/SKILL.md) | 추천에서 끝낸다. |
 | 만든 것을 검토한다 | [wf-review](../wf-review/SKILL.md) | 보고에서 끝낸다. |
@@ -75,13 +75,14 @@ ROUTES = """\
 if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
     bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
-# 두 경로가 함께 쓰는 대기 조건은 표 아래에 한 번만 둔다.
-if "뺄 수 없거나 뜻이 갈리는 결과는 전부 한 번에 묻고 기다린다." not in texts.get("wf/SKILL.md", ""):
-    bad.append("구현 범위에서 미정 결과를 묻는 갈래가 바뀌었다")
+# 여섯 질문은 앞 답을 다음 질문에 넘기므로 순서가 바뀌면 안 된다.
+if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["왜", "연결", "갈림", "결정", "대안", "증명"]:
+    bad.append("wf/SKILL.md 의 여섯 질문이 빠졌거나 순서가 바뀌었다")
 
 # 한 역할로 들어와도 프로젝트에 설치된 동일한 비교 근거를 사용할 수 있어야 한다.
 for role, reference in (("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
-                        ("wf-improve", "wf-improve/criteria.md"), ("wf-define", "../../AGENTS.md")):
+                        ("wf-improve", "wf-improve/criteria.md"), ("wf-define", "../../AGENTS.md"),
+                        ("wf", "wf-improve/criteria.md"), ("wf-define", "wf-improve/criteria.md")):
     links = re.findall(r"\]\(([^)#]+)", texts.get(f"{role}/SKILL.md", ""))
     if not any((SKILLS / role / link).resolve() == (SKILLS / reference).resolve() for link in links):
         bad.append(f"{role} 에서 {reference} 근거로 갈 수 없다")
