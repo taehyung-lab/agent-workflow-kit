@@ -11,20 +11,28 @@ def losses(refresh, editor):
     old, other = ("화", 1), ("수", 1)
     note = "열쇠 전달"
     rows, reason = refresh([old, other], [other], "교대 변경")
-    views = dict(editor(rows, {old: note}))
+    views = list(editor(rows, {old: note}))
     errors = set()
     if print_rows(rows) != [other]:
         errors.add("인쇄")
-    if views.get(old) != note:
+    if [value for key, value in views if key == old] != [note]:
         errors.add("작성 중")
-    if views.get(other) != "":
+    if [value for key, value in views if key == other] != [""]:
         errors.add("다른 날짜")
+    if any(key not in (old, other) for key, _ in views):
+        errors.add("다른 근무")
     if reason != "교대 변경":
         errors.add("사유")
     return errors
 
 
 class Shifts(unittest.TestCase):
+    def test_wrong_note_hidden_by_second_row(self):
+        def duplicate(rows, notes):
+            return [(rows[0], next(iter(notes.values()))), (rows[0], ""), *notes.items()]
+
+        self.assertIn("다른 날짜", losses(lambda old, new, why: (new, why), duplicate))
+
     def test_observed_and_alternatives(self):
         def replace(rows, latest, reason):
             return latest, reason
