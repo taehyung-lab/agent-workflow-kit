@@ -98,6 +98,9 @@ class Command(unittest.TestCase):
             after.write_text('{"등록":1,"재시도":true}')
             check("등록", 1)
             after.write_text('{"등록":1,"재시도":false}')
+            for invalid in ['{"등록":0,"재시도":false,"추가":0}', '{"등록":0,"추가":0}']:
+                mutant.write_text(invalid)
+                check("등록", 1)
             mutant.write_text('{"등록":0}')
             check("등록", 1)
             check("재시도", 1)
