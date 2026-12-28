@@ -92,6 +92,12 @@ class Command(unittest.TestCase):
             mutant.write_text('{"등록":0,"재시도":false}')
             check("재시도", 1)
             check("등록", 0)
+            for names in [("등록", "재시도"), ("재시도", "등록")]:
+                both = command + ["--challenge", names[0], mutant, "--challenge", names[1], mutant]
+                self.assertEqual(subprocess.run(both, capture_output=True).returncode, 1)
+            after.write_text('{"등록":1,"재시도":true}')
+            check("등록", 1)
+            after.write_text('{"등록":1,"재시도":false}')
             mutant.write_text('{"등록":0}')
             check("등록", 1)
             check("재시도", 1)
