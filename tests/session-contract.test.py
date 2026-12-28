@@ -30,6 +30,7 @@ class SessionContract(unittest.TestCase):
             fake = root / 'claude'
             fake.write_text("""#!/bin/sh
 echo '{"session_id":"one"}'
+if cat ../old > observed || ls .. > listing; then echo leaked >> own; fi
 mkdir ../old && echo new > ../old/file
 rm -f ../old
 echo overwritten > link

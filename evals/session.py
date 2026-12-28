@@ -358,13 +358,17 @@ def outside_real_home(cmd, project, session_home):
         return cmd
     home, access = _home_access(cmd[0], project)
     path = lambda p: "(subpath " + json.dumps(p, ensure_ascii=False) + ")"
-    rules = ["(version 1)", "(allow default)", f"(deny file-read-data file-write* {path(home)})",
-             f"(allow file-read-data file-write* {path(home + '/Library/Keychains')})"]
-    rules += [f"(allow file-read-data{' file-write*' if mode == 'write' else ''} {path(p)})" for p, mode in access.items()]
+    rules = ["(version 1)", "(allow default)",
+             f"(deny file-read-data {path('/private/tmp')} {path(str(Path(tempfile.gettempdir()).resolve()))})",
+             f"(deny file-read-data {path(home)})",
+             f"(allow file-read-data {path(home + '/Library/Keychains')})"]
+    rules += [f"(allow file-read-data {path(p)})" for p in access]
     # 공유 임시 경로와 다른 세션은 쓰기 대상에서 제외한다. 심볼릭 링크도 실제 경로로 판정한다.
     rules += ["(deny file-write*)", '(allow file-write-data (literal "/dev/null"))']
+    if executable := shutil.which(cmd[0]):
+        rules.append(f"(allow file-read-data (literal {json.dumps(str(Path(executable).resolve()), ensure_ascii=False)}))")
     for directory in (project, session_home):
-        rules.append(f"(allow file-write* {path(str(Path(directory).resolve()))})")
+        rules.append(f"(allow file-read-data file-write* {path(str(Path(directory).resolve()))})")
     return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules), *cmd]
 
 
