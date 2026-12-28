@@ -32,6 +32,7 @@ class WorkflowTest(unittest.TestCase):
             ('고장 조사 뒤 성급한 실행', original.replace('원인과 함께 움직인 건을 가지고 wf-define에서 구현 범위를 정한다.', '곧바로 고친다.')),
             ('보고 뒤 수정', original.replace('보고에서 끝낸다.', '보고에서 끝낸다. 이어서 고친다.')),
             ('행 삭제', original.replace('| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |\n', '')),
+            ('변경 비교 연결 누락', original.replace('[변경 비교](changes.md)', '변경 비교')),
             ('링크 삭제', original.replace('[wf-define](../wf-define/SKILL.md)', '요구 정리')),
         ]:
             with self.subTest(name=name):

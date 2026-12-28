@@ -79,6 +79,13 @@ if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswit
 if "뺄 수 없거나 뜻이 갈리는 결과는 전부 한 번에 묻고 기다린다." not in texts.get("wf/SKILL.md", ""):
     bad.append("구현 범위에서 미정 결과를 묻는 갈래가 바뀌었다")
 
+# 한 역할로 들어와도 프로젝트에 설치된 동일한 비교 근거를 사용할 수 있어야 한다.
+for role, reference in (("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
+                        ("wf-improve", "wf-improve/criteria.md"), ("wf-define", "../../AGENTS.md")):
+    links = re.findall(r"\]\(([^)#]+)", texts.get(f"{role}/SKILL.md", ""))
+    if not any((SKILLS / role / link).resolve() == (SKILLS / reference).resolve() for link in links):
+        bad.append(f"{role} 에서 {reference} 근거로 갈 수 없다")
+
 # 3. 가리킴
 basics = set(re.findall(r"^(\d)\. ", region, re.M))
 headings = set()
