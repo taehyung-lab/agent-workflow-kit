@@ -50,6 +50,7 @@ class WorkflowTest(unittest.TestCase):
         original = wf.read_text()
         for name, body in [
             ('정상', original),
+            ('중앙 작업 기준 오연결', original.replace('../../../AGENTS.md', '../../../README.md')),
             ('역할 교환', original.replace('wf-define', 'TEMP').replace('wf-review', 'wf-define').replace('TEMP', 'wf-review')),
             ('추천 뒤 실행', original.replace('추천에서 끝낸다', '추천 뒤 바로 구현한다')),
             ('묻지 않고 만들기', original.replace('있으면 묻고 끝낸다. 없으면 이어서', '있어도 묻지 않고 이어서')),

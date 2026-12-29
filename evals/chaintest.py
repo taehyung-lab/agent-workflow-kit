@@ -83,7 +83,7 @@ if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["W
     bad.append("wf/SKILL.md 판단 누락 또는 순서 변경")
 
 # 한 역할로 들어와도 프로젝트에 설치된 동일한 비교 근거를 사용할 수 있어야 한다.
-for role, reference in (("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
+for role, reference in (("wf", "../../AGENTS.md"), ("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
                         ("wf-review", "wf-improve/criteria.md"),
                         ("wf-improve", "wf-improve/criteria.md"), ("wf-define", "../../AGENTS.md"),
                         ("wf", "wf-improve/criteria.md"), ("wf-define", "wf-improve/criteria.md")):
