@@ -37,6 +37,16 @@ class WorkflowTest(unittest.TestCase):
                 guide.write_text(body)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(f"{role} 에서 wf-improve/criteria.md", result.stdout)
+        entry = self.root / 'AGENTS.md'
+        source = entry.read_text()
+        for fault in ('[wf](.agents/skills/wf/SKILL.md)', '[wf-review](.agents/skills/wf-review/SKILL.md)'):
+            with self.subTest(link=fault):
+                self.assertIn(fault, source)
+                entry.write_text(source.replace(fault, '담당'))
+                result = subprocess.run([sys.executable, '-I', str(self.root / 'evals/chaintest.py')],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+            entry.write_text(source)
         original = wf.read_text()
         for name, body in [
             ('정상', original),
@@ -48,8 +58,8 @@ class WorkflowTest(unittest.TestCase):
             ('행 삭제', original.replace('| 요구만 정리한다 | wf-define | 정리에서 끝낸다. |\n', '')),
             ('변경 비교 연결 누락', original.replace('[변경 비교](changes.md)', '변경 비교')),
             ('사용처 탐색 연결 누락', original.replace('[처음 예상한 영향 밖](../wf-improve/criteria.md)', '처음 예상한 영향 밖')),
-            ('결정 질문 삭제', '\n'.join(l for l in original.split('\n') if not l.startswith('4. **결정**'))),
-            ('대안을 결정보다 먼저', original.replace('**결정**', 'TEMP').replace('**대안**', '**결정**').replace('TEMP', '**대안**')),
+            ('지킬 결과 누락', original.replace('**KEEP**', '')),
+            ('설계부터 시작', original.replace('**WHY**', 'TEMP').replace('**HOW**', '**WHY**').replace('TEMP', '**HOW**')),
             ('링크 삭제', original.replace('[wf-define](../wf-define/SKILL.md)', '요구 정리')),
         ]:
             with self.subTest(name=name):

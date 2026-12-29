@@ -22,11 +22,14 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 1. AGENTS.md 는 늘 적용하는 약속이다. 스킬별 결과는 각 description 에만 두고, 여기서는 필수 검토로 가는 길만 가리킨다.
+# 일반 요청은 메인으로, 필수 검토는 독립 검토자로 연결한다.
 roles = set(ENTRY)
 found = set(re.findall(r"(?<![A-Za-z0-9])wf(?:-[a-z]+)?", region)) & roles
-if found != {"wf-review"}:
-    bad.append(f"AGENTS.md 키트 영역은 wf-review 만 가리킨다: {sorted(found)}")
+if found != {"wf", "wf-review"}:
+    bad.append(f"AGENTS.md 진입점 확인 필요: {sorted(found)}")
+for role in ("wf", "wf-review"):
+    if f"[{role}](.agents/skills/{role}/SKILL.md)" not in region:
+        bad.append(f"AGENTS.md → {role} 연결 누락")
 for name in ENTRY:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
@@ -75,9 +78,9 @@ ROUTES = """\
 if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
     bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
-# 여섯 질문은 앞 답을 다음 질문에 넘기므로 순서가 바뀌면 안 된다.
-if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["왜", "연결", "갈림", "결정", "대안", "증명"]:
-    bad.append("wf/SKILL.md 의 여섯 질문이 빠졌거나 순서가 바뀌었다")
+# 메인이 사용자 대신 정리하는 판단 순서만 검사한다.
+if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["WHY", "WHAT", "DONE", "KEEP", "HOW"]:
+    bad.append("wf/SKILL.md 판단 누락 또는 순서 변경")
 
 # 한 역할로 들어와도 프로젝트에 설치된 동일한 비교 근거를 사용할 수 있어야 한다.
 for role, reference in (("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
