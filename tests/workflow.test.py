@@ -22,6 +22,21 @@ class WorkflowTest(unittest.TestCase):
         for file in ('AGENTS.md', 'README.md', 'entry.md', 'CHANGELOG.md'):
             shutil.copy2(KIT / file, self.root)
         wf = self.root / '.agents/skills/wf/SKILL.md'
+        for role in ("wf-design", "wf-review"):
+            guide = self.root / f".agents/skills/{role}/SKILL.md"
+            body = guide.read_text()
+            link = "(../wf-improve/criteria.md)"
+            with self.subTest(role=role):
+                self.assertIn(link, body)
+                broken = body.replace(link, "(../wf/changes.md)")
+                if role == "wf-review":
+                    broken = broken.replace("## 검토자 기준", "[다른 절]" + link + "\n## 검토자 기준")
+                guide.write_text(broken)
+                result = subprocess.run([sys.executable, '-I', str(self.root / 'evals/chaintest.py')],
+                                        capture_output=True, text=True)
+                guide.write_text(body)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{role} 에서 wf-improve/criteria.md", result.stdout)
         original = wf.read_text()
         for name, body in [
             ('정상', original),
