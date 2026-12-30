@@ -22,14 +22,11 @@ texts = {"AGENTS.md": region}
 for f in sorted(SKILLS.rglob("*.md")):
     texts[f.relative_to(SKILLS).as_posix()] = f.read_text(encoding="utf-8")
 
-# 일반 요청은 메인으로, 필수 검토는 독립 검토자로 연결한다.
+# 1. AGENTS.md 는 늘 적용하는 약속이다. 스킬별 결과는 각 description 에만 두고, 여기서는 필수 검토로 가는 길만 가리킨다.
 roles = set(ENTRY)
 found = set(re.findall(r"(?<![A-Za-z0-9])wf(?:-[a-z]+)?", region)) & roles
-if found != {"wf", "wf-review"}:
-    bad.append(f"AGENTS.md 진입점 확인 필요: {sorted(found)}")
-for role in ("wf", "wf-review"):
-    if f"[{role}](.agents/skills/{role}/SKILL.md)" not in region:
-        bad.append(f"AGENTS.md → {role} 연결 누락")
+if found != {"wf-review"}:
+    bad.append(f"AGENTS.md 키트 영역은 wf-review 만 가리킨다: {sorted(found)}")
 for name in ENTRY:
     f = SKILLS / name / "SKILL.md"
     if not f.is_file():
@@ -69,9 +66,8 @@ for owner, destinations in handoffs.items():
 ROUTES = """\
 | 맡긴 일 | 먼저 여는 역할 | 그 결과로 |
 | --- | --- | --- |
-| 현재 동작이나 필요성만 묻는다 | 메인이 확인한다 | 현재 동작과 근거만 답한다. |
-| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. 요청한 변경을 설명만으로 끝내지 않는다. |
-| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | wf-define으로 다음 조작의 결과까지 대조한다. 미결정이면 먼저 묻는다. 정해졌으면 고친다. |
+| 만들거나 바꾼다 | [wf-define](../wf-define/SKILL.md) | 정해 주실 것이 있으면 묻고 끝낸다. 없으면 이어서 만든다. |
+| 틀린 결과를 고친다 | [wf-improve](../wf-improve/SKILL.md)로 원인을 가른다 | 이어서 고친다. 사용자가 말한 바른 결과도 정한 문장이다. 바른 결과를 알 수 없을 때만 묻고 끝낸다. |
 | 원인이나 나아질 점을 찾는다 | wf-improve | 보고에서 끝낸다. |
 | 방법이나 구조를 고른다 | [wf-design](../wf-design/SKILL.md) | 추천에서 끝낸다. |
 | 만든 것을 검토한다 | [wf-review](../wf-review/SKILL.md) | 보고에서 끝낸다. |
@@ -79,12 +75,12 @@ ROUTES = """\
 if "\n".join(l for l in texts.get("wf/SKILL.md", "").splitlines() if l.startswith("|")) != ROUTES:
     bad.append("wf/SKILL.md 의 선택표가 정한 표와 다르다")
 
-# 메인이 사용자 대신 정리하는 판단 순서만 검사한다.
-if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["WHY", "WHAT", "DONE", "KEEP", "HOW"]:
-    bad.append("wf/SKILL.md 판단 누락 또는 순서 변경")
+# 여섯 질문은 앞 답을 다음 질문에 넘기므로 순서가 바뀌면 안 된다.
+if re.findall(r"^\d\. \*\*(.+?)\*\*", texts.get("wf/SKILL.md", ""), re.M) != ["왜", "연결", "갈림", "결정", "대안", "증명"]:
+    bad.append("wf/SKILL.md 의 여섯 질문이 빠졌거나 순서가 바뀌었다")
 
 # 한 역할로 들어와도 프로젝트에 설치된 동일한 비교 근거를 사용할 수 있어야 한다.
-for role, reference in (("wf", "../../AGENTS.md"), ("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
+for role, reference in (("wf", "wf/changes.md"), ("wf-design", "wf-improve/criteria.md"),
                         ("wf-review", "wf-improve/criteria.md"),
                         ("wf-improve", "wf-improve/criteria.md"), ("wf-define", "../../AGENTS.md"),
                         ("wf", "wf-improve/criteria.md"), ("wf-define", "wf-improve/criteria.md")):
